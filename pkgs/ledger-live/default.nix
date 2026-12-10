@@ -12,7 +12,7 @@
 
 let
   pname = "ledger-live";
-  version = "4.30.0";
+  version = "4.32.0";
 
   linuxAsset =
     if lib.hasPrefix "x86_64-linux" system then {
@@ -20,8 +20,8 @@ let
         "https://download.live.ledger.com/ledger-live-desktop-${version}-linux-x86_64.AppImage";
 
       # Upstream (hex) SHA256:
-      # 71af21cf82e6333c5bc2d13b703d8cf2050c69dd04db5276afa125c846fccb29
-      hash = "sha256-ca8hz4LmMzxbwtE7cD2M8gUMad0E21J2r6ElyEb8yyk=";
+      # 5cb6c4f5e2546c5cbc81a0b66a799b8d7aacdda76c83c6f6ef82f87e8d203bfc
+      hash = "sha256-XLbE9eJUbFy8gaC2anmbjXqs3adsg8b274L4fo0gO/w=";
     } else
       null;
 
@@ -31,8 +31,8 @@ let
         "https://download.live.ledger.com/ledger-live-desktop-${version}-mac.dmg";
 
       # Upstream (hex) SHA256:
-      # ca44e3c150664aafa62e57965fa22d9d399f6b44e8d70c9530428e3702c329e7
-      hash = "sha256-ykTjwVBmSq+mLleWX6ItnTmfa0To1wyVMEKONwLDKec=";
+      # c861cc9b0acf959d7ab0795e5b16cafdeeea9bf3b8725db14046419b99df161b
+      hash = "sha256-yGHMmwrPlZ16sHleWxbK/e7qm/O4cl2xQEZBm5nfFhs=";
     } else
       null;
 in
