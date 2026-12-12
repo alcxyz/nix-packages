@@ -5,14 +5,14 @@
 }:
 buildNpmPackage (finalAttrs: {
   pname = "codex-cli";
-  version = "0.177.1";
+  version = "0.177.3";
 
   src = fetchzip {
     url = "https://registry.npmjs.org/@openai/codex/-/codex-${finalAttrs.version}.tgz";
-    hash = "sha256-lHfvtUuOjqhbkBvcuawxSchazJs/oWCvKw8sLNh1LNo=";
+    hash = "sha256-wQHYxMF9/mUcL4VS6xRtswgs1179tix1zwu4qRw/Ph0=";
   };
 
-  npmDepsHash = "sha256-80UGWNBCQinWsZKVCcbecb2TbkYtBSE0Y30ZMSGjCDg=";
+  npmDepsHash = "sha256-Azt1jmFbd1FDjJOj75c1FvV6nzqMLkx1QCMVG81suzs=";
 
   strictDeps = true;
 
