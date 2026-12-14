@@ -1,7 +1,7 @@
 # ADR-0009: Devlog attribution and gap-fill deduplication
 
 **Status:** Accepted
-**Date:** 2026-10-14, updated 2026-11-05
+**Date:** 2026-10-14, updated 2026-11-05 and 2026-12-15
 **History:** [replaced text](archive/0009-devlog-attribution-and-gap-fill-history.md)
 **Applies to:** `tools/devlog/`
 
@@ -15,8 +15,16 @@ for both cases; the user approved the following policies before implementation.
 
 ## Decision
 
-- For expanded pushes, keep commits whose linked Forgejo author matches the
-  configured user, or whose author is not linked to an account. Drop commits
+- Activity counts when the user or an account acting for them performed it.
+  `-forgejo-user` lists the Forgejo accounts, such as the user and their agent
+  accounts, whose feeds are read and combined; `-github-app` names a GitHub
+  App, such as an agent identity, whose pull requests and issues count as the
+  user's. Agent commits keep the user's identity, so commit search stays on the
+  user. The Forgejo token must be able to read every listed account's private
+  activity: Forgejo answers a caller that cannot with the public events only,
+  and no error, so the entry would silently miss private work.
+- For expanded pushes, keep commits whose linked Forgejo author is one of the
+  configured accounts, or whose author is not linked to an account. Drop commits
   linked to other authors, regardless of who committed or pushed them. Unlinked
   authors remain eligible because the user's author email may be unlinked.
 - Keep the existing 30-day backward deduplication window and also read every
@@ -31,6 +39,10 @@ for both cases; the user approved the following policies before implementation.
   filters out all commits is still a successful empty result.
 
 ## Alternatives considered
+
+- Read only the user's own feed and searches. Agents push, open pull requests
+  and file issues as their own accounts, so their work for the user was missing
+  from the devlog.
 
 - Require every author to be linked to the configured user. This would discard
   the user's work committed with an unlinked email.

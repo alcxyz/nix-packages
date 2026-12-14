@@ -44,3 +44,13 @@ for both cases; the user approved the following policies before implementation.
 Unlinked authors can still include work by others; their identity is unknown.
 Gap fills read more existing entries as the journal grows, but avoid rewriting
 published history. Deduplication remains based on commit SHA across sources.
+
+---
+
+Text replaced on 2026-12-15, when agent accounts' activity started to count
+as the user's. The first decision bullet read:
+
+- For expanded pushes, keep commits whose linked Forgejo author matches the
+  configured user, or whose author is not linked to an account. Drop commits
+  linked to other authors, regardless of who committed or pushed them. Unlinked
+  authors remain eligible because the user's author email may be unlinked.

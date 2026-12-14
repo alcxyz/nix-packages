@@ -82,7 +82,7 @@ func TestComparePaginationAndTruncation(t *testing.T) {
 				fmt.Fprint(w, `{"commits":[]}`)
 			}
 		}))
-		client := &forgejoClient{baseURL: srv.URL, user: "fixture", http: srv.Client()}
+		client := &forgejoClient{baseURL: srv.URL, users: []string{"fixture"}, http: srv.Client()}
 		commits, err := client.fetchPushCommits("example/repo", "base...head", "head", 2)
 		srv.Close()
 		if truncated && err == nil {
@@ -91,5 +91,38 @@ func TestComparePaginationAndTruncation(t *testing.T) {
 		if !truncated && (err != nil || len(commits) != 2) {
 			t.Fatalf("paginated compare: %v, %v", commits, err)
 		}
+	}
+}
+
+func TestGitHubItemsIncludeApp(t *testing.T) {
+	date := time.Date(2026, 10, 3, 0, 0, 0, 0, time.Local)
+	updated := date.Add(12 * time.Hour).UTC().Format(time.RFC3339)
+	item := func(n int, title string) string {
+		return fmt.Sprintf(`{"url":"u%d","number":%d,"title":%q,"state":"open","repository_url":"https://api.github.com/repos/o/r","updated_at":%q}`, n, n, title, updated)
+	}
+	mockSearch(t, fmt.Sprintf(`case "$2" in
+ *author:app/agent+type:pr*) echo '{"total_count":1,"incomplete_results":false,"items":[%s]}' ;;
+ *author:user+type:pr*) echo '{"total_count":1,"incomplete_results":false,"items":[%s]}' ;;
+ *) exit 98 ;;
+esac`, item(2, "Agent PR"), item(1, "Own PR")))
+
+	src := activitySources{ghUser: "user", ghApp: "agent"}
+	got, err := src.fetchGitHubItems(date, "pr")
+	if want := "- [r] #1 Own PR (open)\n- [r] #2 Agent PR (open)"; err != nil || got != want {
+		t.Errorf("got %q, %v; want %q", got, err, want)
+	}
+	src.ghApp = ""
+	if got, err := src.fetchGitHubItems(date, "pr"); err != nil || got != "- [r] #1 Own PR (open)" {
+		t.Errorf("without app: %q, %v", got, err)
+	}
+
+	// An incomplete App search fails like the user's own.
+	mockSearch(t, `case "$2" in
+ *author:app/*) echo '{"total_count":1,"incomplete_results":true,"items":[]}' ;;
+ *) echo '{"total_count":0,"incomplete_results":false,"items":[]}' ;;
+esac`)
+	src.ghApp = "agent"
+	if _, err := src.fetchGitHubItems(date, "pr"); err == nil {
+		t.Error("expected an incomplete App search to fail")
 	}
 }

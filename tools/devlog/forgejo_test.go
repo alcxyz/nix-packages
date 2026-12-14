@@ -180,7 +180,7 @@ func TestExpandedPushAttribution(t *testing.T) {
 					}
 				}))
 				defer srv.Close()
-				client := &forgejoClient{baseURL: srv.URL, user: "user", http: srv.Client()}
+				client := &forgejoClient{baseURL: srv.URL, users: []string{"user"}, http: srv.Client()}
 				push := `{"Commits":[{"Sha1":"other","Message":"feed fallback"}],"Len":5,"HeadCommit":{"Sha1":"head"}`
 				wantRequests := 3
 				if mode == "compare" {
@@ -258,7 +258,7 @@ func TestForgejoFetchEvents(t *testing.T) {
 	os.WriteFile(tokenFile, []byte("secret\n"), 0600)
 	t.Setenv("FORGEJO_API_TOKEN_FILE", tokenFile)
 
-	client, err := newForgejoClient(srv.URL+"/", "alcxyz")
+	client, err := newForgejoClient(srv.URL+"/", []string{"alcxyz"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -273,10 +273,10 @@ func TestForgejoFetchEvents(t *testing.T) {
 
 func TestNewSourcesRequiresForgejoToken(t *testing.T) {
 	t.Setenv("FORGEJO_API_TOKEN_FILE", "")
-	if _, err := newSources("u", "https://forge.example", "u"); err == nil {
+	if _, err := newSources("u", "", "https://forge.example", "u"); err == nil {
 		t.Error("expected an error without FORGEJO_API_TOKEN_FILE")
 	}
-	src, err := newSources("u", "", "u")
+	src, err := newSources("u", "", "", "u")
 	if err != nil || src.forgejo != nil {
 		t.Errorf("Forgejo should be disabled without a URL: %+v, %v", src, err)
 	}
@@ -360,5 +360,103 @@ func TestFetchDiffsRefusesPrunedCommit(t *testing.T) {
 	out, err := fetchDiffs([]commitRef{{Source: "forgejo", Repo: "o/r", SHA: "a", Message: "m"}}, client)
 	if err == nil {
 		t.Errorf("out = %q, err = %v", out, err)
+	}
+}
+
+func TestNewSourcesSplitsForgejoUsers(t *testing.T) {
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(tokenFile, []byte("secret\n"), 0600)
+	t.Setenv("FORGEJO_API_TOKEN_FILE", tokenFile)
+
+	src, err := newSources("u", "app", "https://forge.example", " user, agent,,USER ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(src.forgejo.users, []string{"user", "agent"}) || src.ghApp != "app" {
+		t.Errorf("users = %q, app = %q", src.forgejo.users, src.ghApp)
+	}
+	if _, err := newSources("u", "", "https://forge.example", " , "); err == nil {
+		t.Error("expected an error without Forgejo users")
+	}
+}
+
+// Agent accounts act for the user: their feeds are read too, and their
+// actions merge with the user's on the same pull request.
+func TestForgejoFetchEventsForAgentUsers(t *testing.T) {
+	start, end := devlogWindow(time.Date(2026, 10, 3, 0, 0, 0, 0, time.Local))
+	at := func(h int) time.Time { return start.Add(time.Duration(h) * time.Hour) }
+	feeds := map[string][]forgejoEvent{
+		"user": {
+			feedEvent(5, "merge_pull_request", "o/r", `["4","PR title"]`, at(5)),
+			feedEvent(3, "comment_pull", "o/r", `["4","review"]`, at(3)),
+		},
+		"agent": {
+			feedEvent(6, "create_issue", "o/private", `["7","Agent issue"]`, at(6)),
+			feedEvent(4, "commit_repo", "o/private", `{"Commits":[{"Sha1":"aaa","Message":"feat: agent push"}],"Len":1}`, at(4)),
+			feedEvent(2, "create_pull_request", "o/r", `["4","PR title"]`, at(2)),
+			// The same record seen through both feeds counts once.
+			feedEvent(3, "comment_pull", "o/r", `["4","review"]`, at(3)),
+		},
+	}
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, ok := strings.CutPrefix(r.URL.Path, "/api/v1/users/")
+		user, ok2 := strings.CutSuffix(user, "/activities/feeds")
+		if !ok || !ok2 || r.URL.Query().Get("only-performed-by") != "true" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		batch := []forgejoEvent{}
+		if r.URL.Query().Get("page") == "1" && r.URL.Query().Get("date") == "2026-10-03" {
+			batch = feeds[user]
+			asked = append(asked, user)
+		}
+		json.NewEncoder(w).Encode(batch)
+	}))
+	defer srv.Close()
+
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(tokenFile, []byte("secret\n"), 0600)
+	t.Setenv("FORGEJO_API_TOKEN_FILE", tokenFile)
+	client, err := newForgejoClient(srv.URL, []string{"user", "agent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := client.fetchEvents(start, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(asked, []string{"user", "agent"}) || len(events) != 5 {
+		t.Fatalf("asked %v, got %d events", asked, len(events))
+	}
+
+	commits, prs, issues, err := summarizeForgejoEvents(events, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(commits) != 1 || commits[0].SHA != "aaa" {
+		t.Errorf("commits = %+v", commits)
+	}
+	if want := "- [o/r] #4 PR title (opened, commented, merged)"; prs != want {
+		t.Errorf("prs = %q, want %q", prs, want)
+	}
+	if want := "- [o/private] #7 Agent issue (opened)"; issues != want {
+		t.Errorf("issues = %q, want %q", issues, want)
+	}
+}
+
+func TestToCommitRefsAcceptsAnyConfiguredUser(t *testing.T) {
+	list := []forgejoCommit{{SHA: "own"}, {SHA: "agent"}, {SHA: "other"}}
+	for i, login := range []string{"User", "agent", "other"} {
+		list[i].Author = &struct {
+			Login string `json:"login"`
+		}{login}
+	}
+	var got []string
+	for _, c := range toCommitRefs("o/r", []string{"user", "agent"}, list) {
+		got = append(got, c.SHA)
+	}
+	if !slices.Equal(got, []string{"own", "agent"}) {
+		t.Errorf("commits = %v", got)
 	}
 }

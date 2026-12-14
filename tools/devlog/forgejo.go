@@ -23,14 +23,19 @@ const (
 
 type forgejoClient struct {
 	baseURL string
-	user    string
-	token   string
-	http    *http.Client
+	// users are the accounts whose activity counts as the user's: the user
+	// and any accounts acting for them, such as agent accounts.
+	users []string
+	token string
+	http  *http.Client
 }
 
 // newForgejoClient reads the API token from FORGEJO_API_TOKEN_FILE, so the token
 // never appears in arguments or the unit environment.
-func newForgejoClient(baseURL, user string) (*forgejoClient, error) {
+func newForgejoClient(baseURL string, users []string) (*forgejoClient, error) {
+	if len(users) == 0 {
+		return nil, fmt.Errorf("at least one Forgejo user is required")
+	}
 	path := os.Getenv("FORGEJO_API_TOKEN_FILE")
 	if path == "" {
 		return nil, fmt.Errorf("FORGEJO_API_TOKEN_FILE must be set when -forgejo-url is used")
@@ -45,7 +50,7 @@ func newForgejoClient(baseURL, user string) (*forgejoClient, error) {
 	}
 	return &forgejoClient{
 		baseURL: strings.TrimRight(baseURL, "/") + "/api/v1",
-		user:    user,
+		users:   users,
 		token:   token,
 		http:    &http.Client{Timeout: 60 * time.Second},
 	}, nil
@@ -91,41 +96,44 @@ type forgejoEvent struct {
 	} `json:"repo"`
 }
 
-// fetchEvents returns the user's own events in the devlog window. The feed
-// filters by calendar day in the server's time zone, so the days around the
-// window are fetched and filtered by timestamp.
+// fetchEvents returns the events each configured user performed in the devlog
+// window. The feed filters by calendar day in the server's time zone, so the
+// days around the window are fetched and filtered by timestamp. Events are
+// returned per user and day; summarizeForgejoEvents orders them.
 func (c *forgejoClient) fetchEvents(start, end time.Time) ([]forgejoEvent, error) {
 	seen := make(map[int64]bool)
 	var events []forgejoEvent
-	for d := dateOnly(start).AddDate(0, 0, -1); !d.After(dateOnly(end).AddDate(0, 0, 1)); d = d.AddDate(0, 0, 1) {
-		for page := 1; ; page++ {
-			if page > forgejoFeedMaxPages {
-				return nil, fmt.Errorf("Forgejo feed for %s exceeds %d pages", d.Format("2006-01-02"), forgejoFeedMaxPages)
-			}
-			q := url.Values{}
-			q.Set("only-performed-by", "true")
-			q.Set("date", d.Format("2006-01-02"))
-			q.Set("limit", fmt.Sprint(forgejoFeedPageSize))
-			q.Set("page", fmt.Sprint(page))
-			body, err := c.get("/users/" + url.PathEscape(c.user) + "/activities/feeds?" + q.Encode())
-			if err != nil {
-				return nil, err
-			}
-			var batch []forgejoEvent
-			if err := json.Unmarshal(body, &batch); err != nil {
-				return nil, fmt.Errorf("parse Forgejo feed: %w", err)
-			}
-			// The server may cap the page size below the requested limit, so
-			// only an empty page ends the day.
-			if len(batch) == 0 {
-				break
-			}
-			for _, e := range batch {
-				if seen[e.ID] || !inDevlogWindow(e.Created, start, end) {
-					continue
+	for _, user := range c.users {
+		for d := dateOnly(start).AddDate(0, 0, -1); !d.After(dateOnly(end).AddDate(0, 0, 1)); d = d.AddDate(0, 0, 1) {
+			for page := 1; ; page++ {
+				if page > forgejoFeedMaxPages {
+					return nil, fmt.Errorf("Forgejo feed of %s for %s exceeds %d pages", user, d.Format("2006-01-02"), forgejoFeedMaxPages)
 				}
-				seen[e.ID] = true
-				events = append(events, e)
+				q := url.Values{}
+				q.Set("only-performed-by", "true")
+				q.Set("date", d.Format("2006-01-02"))
+				q.Set("limit", fmt.Sprint(forgejoFeedPageSize))
+				q.Set("page", fmt.Sprint(page))
+				body, err := c.get("/users/" + url.PathEscape(user) + "/activities/feeds?" + q.Encode())
+				if err != nil {
+					return nil, err
+				}
+				var batch []forgejoEvent
+				if err := json.Unmarshal(body, &batch); err != nil {
+					return nil, fmt.Errorf("parse Forgejo feed: %w", err)
+				}
+				// The server may cap the page size below the requested limit, so
+				// only an empty page ends the day.
+				if len(batch) == 0 {
+					break
+				}
+				for _, e := range batch {
+					if seen[e.ID] || !inDevlogWindow(e.Created, start, end) {
+						continue
+					}
+					seen[e.ID] = true
+					events = append(events, e)
+				}
 			}
 		}
 	}
@@ -142,13 +150,15 @@ type forgejoCommit struct {
 	} `json:"commit"`
 }
 
-func toCommitRefs(repo, user string, list []forgejoCommit) []commitRef {
+func toCommitRefs(repo string, users []string, list []forgejoCommit) []commitRef {
 	// A complete expansion may have no attributable commits.
 	commits := make([]commitRef, 0, len(list))
 	for _, rc := range list {
 		// Unlinked authors are retained because the user's email may not be
-		// associated with an account. The committer does not establish authorship.
-		if rc.Author != nil && !strings.EqualFold(rc.Author.Login, user) {
+		// associated with an account. The committer does not establish
+		// authorship. Agent accounts push commits that keep the user's
+		// identity, so any configured account counts as an author.
+		if rc.Author != nil && !isForgejoUser(rc.Author.Login, users) {
 			continue
 		}
 		commits = append(commits, commitRef{
@@ -159,6 +169,15 @@ func toCommitRefs(repo, user string, list []forgejoCommit) []commitRef {
 		})
 	}
 	return commits
+}
+
+func isForgejoUser(login string, users []string) bool {
+	for _, u := range users {
+		if strings.EqualFold(login, u) {
+			return true
+		}
+	}
+	return false
 }
 
 // fetchPushCommits lists attributable commits of a push the feed truncated: the
@@ -189,7 +208,7 @@ func (c *forgejoClient) fetchPushCommits(repo, baseHead, head string, total int)
 				list = append(list, commit)
 			}
 			if len(list) == total {
-				return toCommitRefs(repo, c.user, list), nil
+				return toCommitRefs(repo, c.users, list), nil
 			}
 			if len(list) > total || len(result.Commits) == 0 {
 				return nil, fmt.Errorf("incomplete Forgejo compare")
@@ -239,7 +258,7 @@ func (c *forgejoClient) fetchPushCommits(repo, baseHead, head string, total int)
 	if len(list) > total {
 		list = list[:total]
 	}
-	return toCommitRefs(repo, c.user, list), nil
+	return toCommitRefs(repo, c.users, list), nil
 }
 
 func (c *forgejoClient) fetchDiff(repo, sha string) (string, error) {

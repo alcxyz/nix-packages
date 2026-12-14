@@ -41,10 +41,11 @@ func runDaily(args []string) int {
 	dateStr := fs.String("date", lastCompleteDevlogDate().Format("2006-01-02"), "Devlog date to generate (YYYY-MM-DD). Covers 05:00 that day through 04:59 the next day.")
 	ghUser := fs.String("user", "alcxyz", "GitHub username for activity lookup")
 	forgejoURL := fs.String("forgejo-url", "", "Forgejo base URL for activity lookup; the token is read from FORGEJO_API_TOKEN_FILE. Empty disables Forgejo.")
-	forgejoUser := fs.String("forgejo-user", "alcxyz", "Forgejo username for activity lookup")
+	forgejoUser := fs.String("forgejo-user", "alcxyz", forgejoUserUsage)
+	ghApp := fs.String("github-app", "", githubAppUsage)
 	fs.Parse(args)
 
-	src, err := newSources(*ghUser, *forgejoURL, *forgejoUser)
+	src, err := newSources(*ghUser, *ghApp, *forgejoURL, *forgejoUser)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
@@ -80,23 +81,48 @@ func runDaily(args []string) int {
 	return 0
 }
 
+const (
+	forgejoUserUsage = "Comma-separated Forgejo usernames whose activity counts, such as the user and their agent accounts. The token must be able to read their private activity."
+	githubAppUsage   = "GitHub App acting for the user, such as an agent identity; its pull requests and issues count as the user's. Empty disables."
+)
+
 // activitySources are the forges devlog reads; forgejo is nil when disabled.
+// ghApp, when set, is a GitHub App whose pull requests and issues count as
+// the user's. Its commits keep the user's identity, so commit search needs no
+// App query.
 type activitySources struct {
 	ghUser  string
+	ghApp   string
 	forgejo *forgejoClient
 }
 
-func newSources(ghUser, forgejoURL, forgejoUser string) (activitySources, error) {
-	src := activitySources{ghUser: ghUser}
+func newSources(ghUser, ghApp, forgejoURL, forgejoUsers string) (activitySources, error) {
+	src := activitySources{ghUser: ghUser, ghApp: ghApp}
 	if forgejoURL == "" {
 		return src, nil
 	}
-	client, err := newForgejoClient(forgejoURL, forgejoUser)
+	client, err := newForgejoClient(forgejoURL, splitUsers(forgejoUsers))
 	if err != nil {
 		return src, err
 	}
 	src.forgejo = client
 	return src, nil
+}
+
+// splitUsers parses a comma-separated user list, dropping blanks and
+// repeats.
+func splitUsers(list string) []string {
+	var users []string
+	seen := map[string]bool{}
+	for _, u := range strings.Split(list, ",") {
+		u = strings.TrimSpace(u)
+		if u == "" || seen[strings.ToLower(u)] {
+			continue
+		}
+		seen[strings.ToLower(u)] = true
+		users = append(users, u)
+	}
+	return users
 }
 
 // commitRef is one commit and the forge its diff is fetched from.
@@ -141,11 +167,11 @@ func generateDaily(repoPath string, date time.Time, src activitySources) (bool, 
 	// GitHub mirrors of Forgejo repositories carry the same commits.
 	commits = withoutReported(mergeCommits(commits, ghCommits), reportedCommits(repoPath, date))
 
-	ghPRs, err := fetchSearchItems(src.ghUser, date, "pr")
+	ghPRs, err := src.fetchGitHubItems(date, "pr")
 	if err != nil {
 		return false, fmt.Errorf("fetch GitHub PR activity: %w", err)
 	}
-	ghIssues, err := fetchSearchItems(src.ghUser, date, "issue")
+	ghIssues, err := src.fetchGitHubItems(date, "issue")
 	if err != nil {
 		return false, fmt.Errorf("fetch GitHub issue activity: %w", err)
 	}
@@ -301,6 +327,20 @@ func joinLines(parts ...string) string {
 	return strings.Join(nonEmpty, "\n")
 }
 
+// fetchGitHubItems lists the user's pull requests or issues, and the GitHub
+// App's when one is configured.
+func (src activitySources) fetchGitHubItems(date time.Time, itemType string) (string, error) {
+	lines, err := fetchSearchItems(src.ghUser, date, itemType)
+	if err != nil || src.ghApp == "" {
+		return lines, err
+	}
+	appLines, err := fetchSearchItems("app/"+src.ghApp, date, itemType)
+	if err != nil {
+		return "", err
+	}
+	return joinLines(lines, appLines), nil
+}
+
 func fetchSearchItems(user string, date time.Time, itemType string) (string, error) {
 	start, end := devlogWindow(date)
 	query := fmt.Sprintf("author:%s+type:%s+updated:%s..%s", user, itemType, start.Format("2006-01-02"), end.Format("2006-01-02"))
@@ -446,11 +486,12 @@ func runCatchUp(args []string) int {
 	days := fs.Int("days", 30, "Number of recent days to scan when -start is not set")
 	ghUser := fs.String("user", "alcxyz", "GitHub username for activity lookup")
 	forgejoURL := fs.String("forgejo-url", "", "Forgejo base URL for activity lookup; the token is read from FORGEJO_API_TOKEN_FILE. Empty disables Forgejo.")
-	forgejoUser := fs.String("forgejo-user", "alcxyz", "Forgejo username for activity lookup")
+	forgejoUser := fs.String("forgejo-user", "alcxyz", forgejoUserUsage)
+	ghApp := fs.String("github-app", "", githubAppUsage)
 	refreshWeekly := fs.Bool("weekly", true, "Refresh complete weekly summaries affected by newly generated daily entries")
 	fs.Parse(args)
 
-	src, err := newSources(*ghUser, *forgejoURL, *forgejoUser)
+	src, err := newSources(*ghUser, *ghApp, *forgejoURL, *forgejoUser)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
