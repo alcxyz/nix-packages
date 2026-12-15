@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"github.com/BurntSushi/toml"
 )
@@ -30,6 +31,11 @@ type sharedConfig struct {
 // devlogRole is the agent role devlog requests from the shared LLM config.
 const devlogRole = "standard"
 
+// preferProviderEnv names a provider devlog tries first when the role's backup
+// uses it and its primary does not, so devlog can lean on one subscription
+// without changing the shared role for every tool.
+const preferProviderEnv = "DEVLOG_PREFER_PROVIDER"
+
 // defaultConfig is used when the shared LLM config does not exist. "opus" is
 // a Claude Code alias, not an API model ID, so it must use the CLI transport.
 func defaultConfig() Config {
@@ -50,7 +56,32 @@ func loadConfig() (Config, error) {
 	if !found {
 		return defaultConfig(), nil
 	}
-	return Config{Model: *shared}, nil
+	return Config{Model: preferProvider(*shared, os.Getenv(preferProviderEnv))}, nil
+}
+
+// preferWarning reports an unmet preference once per run, since devlog loads
+// its config for every entry it generates.
+var preferWarning sync.Once
+
+// preferProvider swaps the primary and the backup when only the backup uses
+// provider. Otherwise it returns cfg unchanged, and says so once when provider
+// is set but neither entry uses it.
+func preferProvider(cfg ModelConfig, provider string) ModelConfig {
+	if provider == "" || cfg.Provider == provider {
+		return cfg
+	}
+	if cfg.Backup == nil || cfg.Backup.Provider != provider {
+		preferWarning.Do(func() {
+			fmt.Fprintf(os.Stderr, "%s=%s: no %s entry in roles.%s, keeping %s/%s first\n",
+				preferProviderEnv, provider, provider, devlogRole, cfg.Provider, cfg.Model)
+		})
+		return cfg
+	}
+	primary := *cfg.Backup
+	backup := cfg
+	backup.Backup = nil
+	primary.Backup = &backup
+	return primary
 }
 
 func loadSharedRoleConfig(role string) (*ModelConfig, bool, error) {

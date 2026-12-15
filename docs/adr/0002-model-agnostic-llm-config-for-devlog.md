@@ -2,7 +2,7 @@
 
 **Status:** Accepted
 **Date:** 2026-05-02
-**Amended:** 2026-10-09 by nix-config [ADR-0085](https://git.alc.xyz/alcxyz/nix-config/src/branch/dev/docs/adr/archive/0085-one-role-vocabulary.md) (since moved to a private repository): devlog reads the `standard` role from the shared LLM config instead of its own config file.
+**Amended:** 2026-10-09 by nix-config [ADR-0085](https://git.alc.xyz/alcxyz/nix-config/src/branch/dev/docs/adr/archive/0085-one-role-vocabulary.md) (since moved to a private repository): devlog reads the `standard` role from the shared LLM config instead of its own config file. Amended 2026-12-15: `DEVLOG_PREFER_PROVIDER` puts the role's backup first when only the backup uses that provider ([pandora #139](https://git.alc.xyz/alcxyz/pandora/issues/139)).
 **History:** [replaced text](archive/0002-model-agnostic-llm-config-for-devlog-history.md)
 **Applies to:** `tools/devlog/`
 
@@ -74,6 +74,16 @@ The transport selects how a provider is called:
 If the primary provider fails and a backup is configured, devlog retries once
 with the backup.
 
+### Provider preference
+
+`DEVLOG_PREFER_PROVIDER` names a provider to try first. When the role's
+primary uses another provider and its backup uses this one, devlog swaps them,
+so the former primary becomes the backup. Otherwise it keeps the configured
+order, and when neither entry uses the provider it says so once per run on
+stderr. Without the shared config the variable is ignored, and the built-in
+default applies. This lets devlog lean on one subscription without
+changing the shared role, which other tools also read.
+
 ### Defaults
 
 If the shared config file does not exist, devlog uses Anthropic `opus` over
@@ -95,6 +105,8 @@ default must use the CLI. Zero-config must always work.
 
 - Zero-config still works.
 - Adding a backup provider requires only a config change, no code changes.
+- Which of a role's two providers devlog tries first is a per-run setting,
+  so the host's unit can change it without touching the shared role.
 - Config is user-specific (XDG), not repo-specific: different hosts can have
   different provider setups, which matters for headless systemd-timer hosts
   that may prefer API keys over CLI sessions.

@@ -199,3 +199,54 @@ effort = "high"
 		t.Fatalf("loadConfig() = %+v, want efforts medium and high", cfg.Model)
 	}
 }
+
+func TestLoadConfigPrefersProvider(t *testing.T) {
+	cfgDir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfgDir)
+
+	mustWriteFile(t, filepath.Join(cfgDir, "llm", "config.toml"), `
+[roles.standard]
+provider = "openai"
+model = "gpt-5.4"
+transport = "cli"
+effort = "high"
+api_key_env = "OPENAI_API_KEY"
+
+[roles.standard.backup]
+provider = "anthropic"
+model = "opus"
+transport = "cli"
+effort = "medium"
+`)
+
+	t.Setenv(preferProviderEnv, "anthropic")
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatalf("loadConfig() error = %v", err)
+	}
+	if cfg.Model.Provider != "anthropic" || cfg.Model.Model != "opus" || cfg.Model.Effort != "medium" {
+		t.Fatalf("primary = %+v, want the anthropic backup", cfg.Model)
+	}
+	backup := cfg.Model.Backup
+	if backup == nil || backup.Provider != "openai" || backup.Model != "gpt-5.4" || backup.Effort != "high" || backup.APIKeyEnv != "OPENAI_API_KEY" || backup.Backup != nil {
+		t.Fatalf("backup = %+v, want the openai primary without a backup of its own", backup)
+	}
+
+	for _, provider := range []string{"", "openai", "mistral"} {
+		t.Setenv(preferProviderEnv, provider)
+		cfg, err := loadConfig()
+		if err != nil {
+			t.Fatalf("%s=%q: loadConfig() error = %v", preferProviderEnv, provider, err)
+		}
+		if cfg.Model.Provider != "openai" || cfg.Model.Backup == nil || cfg.Model.Backup.Provider != "anthropic" {
+			t.Fatalf("%s=%q: loadConfig() = %+v, want the configured order", preferProviderEnv, provider, cfg.Model)
+		}
+	}
+}
+
+func TestPreferProviderWithoutBackup(t *testing.T) {
+	cfg := ModelConfig{Provider: "openai", Model: "gpt-5.4", Transport: "cli"}
+	if got := preferProvider(cfg, "anthropic"); got != cfg {
+		t.Fatalf("preferProvider() = %+v, want %+v unchanged", got, cfg)
+	}
+}
