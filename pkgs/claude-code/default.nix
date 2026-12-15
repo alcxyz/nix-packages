@@ -19,14 +19,14 @@ let
 in
 buildNpmPackage (finalAttrs: {
   pname = "claude-code";
-  version = "2.1.347";
+  version = "2.1.348";
 
   src = fetchzip {
     url = "https://registry.npmjs.org/@anthropic-ai/claude-code/-/claude-code-${finalAttrs.version}.tgz";
-    hash = "sha256-KO0daB6B60UhCCKh6fB0mbdKVB4Y+dIDWf25TBmzEFs=";
+    hash = "sha256-4UI57zw7j6q4D62mTSQt3WF+tYtubMNlzSqsxN1Ys7c=";
   };
 
-  npmDepsHash = "sha256-SBI8G+nA15jDiNPUt5il/zOOcKKRiSpENkTic8O2JT8=";
+  npmDepsHash = "sha256-lxtUYXoRaUgUnbSY7UtP69mTAYgQ+Kl7dqUKtu6R8tQ=";
 
   strictDeps = true;
 
