@@ -28,6 +28,30 @@ func TestReportedCommitsSkipsEarlierEntries(t *testing.T) {
 	}
 }
 
+func TestAppendReportedReplacesModelMarkers(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "2026-10-01.md")
+	os.WriteFile(path, []byte("# Devlog\n\nWork.\n\n<!-- devlog-commits: none -->\n"), 0644)
+	if err := appendReported(path, []commitRef{{SHA: "aaa"}}); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if got, want := string(data), "# Devlog\n\nWork.\n\n"+reportedLine([]commitRef{{SHA: "aaa"}}); got != want {
+		t.Errorf("entry = %q, want %q", got, want)
+	}
+}
+
+func TestAppendReportedDropsModelMarkersWithoutCommits(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "2026-10-01.md")
+	os.WriteFile(path, []byte("# Devlog\n\nPRs only.\n\n<!-- devlog-commits: none -->\n"), 0644)
+	if err := appendReported(path, nil); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	if got, want := string(data), "# Devlog\n\nPRs only.\n"; got != want {
+		t.Errorf("entry = %q, want %q", got, want)
+	}
+}
+
 func TestStripReported(t *testing.T) {
 	entry := "# Devlog\n\nWork.\n\n" + reportedLine([]commitRef{{SHA: "aaa"}})
 	got := stripReported(entry)

@@ -78,14 +78,17 @@ func withoutReported(commits []commitRef, reported map[string]bool) []commitRef 
 }
 
 func appendReported(path string, commits []commitRef) error {
-	if len(commits) == 0 {
-		return nil
-	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
 	}
-	content := strings.TrimRight(string(data), "\n") + "\n\n" + reportedLine(commits)
+	// The model sometimes imitates the record with a line of its own, such
+	// as "none" or "(omitted)", so its lines are dropped even when there is
+	// no record to append, and only devlog's own record is kept.
+	content := strings.TrimRight(stripReported(string(data)), "\n") + "\n"
+	if len(commits) > 0 {
+		content += "\n" + reportedLine(commits)
+	}
 	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
 		return fmt.Errorf("record reported commits: %w", err)
 	}
