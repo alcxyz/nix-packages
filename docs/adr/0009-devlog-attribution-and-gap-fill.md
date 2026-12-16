@@ -37,6 +37,12 @@ for both cases; the user approved the following policies before implementation.
   attribution filtering. A pruned base or truncated response fails the daily
   generation instead of persisting a partial day. A complete expansion that
   filters out all commits is still a successful empty result.
+- A commit whose diff Forgejo no longer holds, while its repository is still
+  readable, is listed with its message and marked as having no diff instead of
+  failing the day. Forgejo prunes commits that a force push or rebase left
+  unreachable, such as review fixups folded before a merge, so retrying could
+  never fetch them and a gap fill of older days could never succeed. Any other
+  diff error, including a repository the token cannot read, still fails it.
 
 ## Alternatives considered
 

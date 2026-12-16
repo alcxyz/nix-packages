@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -261,8 +262,22 @@ func (c *forgejoClient) fetchPushCommits(repo, baseHead, head string, total int)
 	return toCommitRefs(repo, c.users, list), nil
 }
 
+// errCommitGone marks a commit its repository no longer holds: Forgejo prunes
+// commits that a force push or rebase left unreachable, so the diff can never
+// be fetched again.
+var errCommitGone = errors.New("commit no longer in the repository")
+
 func (c *forgejoClient) fetchDiff(repo, sha string) (string, error) {
 	body, err := c.get("/repos/" + repo + "/git/commits/" + url.PathEscape(sha) + ".diff")
+	var status *forgejoStatusError
+	if errors.As(err, &status) && status.code == http.StatusNotFound {
+		// Forgejo also answers 404 for a repository the token cannot read, so
+		// the commit counts as gone only while the repository itself is
+		// readable; otherwise the original error fails the day.
+		if _, repoErr := c.get("/repos/" + repo); repoErr == nil {
+			return "", errCommitGone
+		}
+	}
 	if err != nil {
 		return "", err
 	}

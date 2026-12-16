@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -381,7 +382,9 @@ const (
 	maxTotalDiffLines = 4000
 )
 
-// A failed diff request from either configured source fails generation.
+// A failed diff request from either configured source fails generation, except
+// a Forgejo commit its still-readable repository has pruned, which is listed
+// with its message and noted as having no diff.
 func fetchDiffs(commits []commitRef, forgejo *forgejoClient) (string, error) {
 	var diffs strings.Builder
 	total := 0
@@ -395,6 +398,10 @@ func fetchDiffs(commits []commitRef, forgejo *forgejoClient) (string, error) {
 		switch c.Source {
 		case "forgejo":
 			detail, err = forgejo.fetchDiff(c.Repo, c.SHA)
+			if errors.Is(err, errCommitGone) {
+				fmt.Fprintf(&diffs, "\n### %s — %s\n(diff unavailable: the commit was later rewritten or its branch deleted, and the repository no longer holds it)\n", c.Repo, c.Message)
+				continue
+			}
 			if err != nil {
 				return "", fmt.Errorf("diff %s@%s: %w", c.Repo, c.SHA, err)
 			}

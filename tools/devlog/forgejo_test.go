@@ -350,7 +350,34 @@ func TestFetchDiffsFailsOnForgejoError(t *testing.T) {
 	}
 }
 
-func TestFetchDiffsRefusesPrunedCommit(t *testing.T) {
+func TestFetchDiffsNotesPrunedCommit(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/o/r":
+			w.Write([]byte("{}"))
+		case "/repos/o/r/git/commits/b.diff":
+			w.Write([]byte("+kept\n"))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	client := &forgejoClient{baseURL: srv.URL, token: "t", http: srv.Client()}
+
+	commits := []commitRef{
+		{Source: "forgejo", Repo: "o/r", SHA: "a", Message: "gone"},
+		{Source: "forgejo", Repo: "o/r", SHA: "b", Message: "kept"},
+	}
+	out, err := fetchDiffs(commits, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "o/r — gone\n(diff unavailable") || !strings.Contains(out, "+kept") {
+		t.Errorf("out = %q", out)
+	}
+}
+
+func TestFetchDiffsRefusesUnreadableRepository(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
