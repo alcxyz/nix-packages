@@ -1,7 +1,7 @@
 # ADR-0009: Devlog attribution and gap-fill deduplication
 
 **Status:** Accepted
-**Date:** 2026-10-14, updated 2026-11-05 and 2026-12-15
+**Date:** 2026-10-14, updated 2026-11-05, 2026-12-15 and 2026-12-16
 **History:** [replaced text](archive/0009-devlog-attribution-and-gap-fill-history.md)
 **Applies to:** `tools/devlog/`
 
@@ -34,9 +34,17 @@ for both cases; the user approved the following policies before implementation.
 - Every configured activity source is required. GitHub searches paginate and
   reject incomplete results, missing completeness metadata and totals beyond
   the search limit. Forgejo push expansion must retrieve the whole push before
-  attribution filtering. A pruned base or truncated response fails the daily
-  generation instead of persisting a partial day. A complete expansion that
-  filters out all commits is still a successful empty result.
+  attribution filtering. A truncated response fails the daily generation
+  instead of persisting a partial day. A complete expansion that filters out
+  all commits is still a successful empty result.
+- Forgejo prunes commits that a force push or rebase left unreachable, so a
+  push's compare range can stop resolving. When it answers 404 while the
+  repository is readable, a push whose head remains overwrote a base that is
+  gone, and its commits are the newest ones from the head, as for an initial
+  push. A push whose head is gone too was superseded, such as a review branch
+  folded before its merge. It contributes no commits: the few the feed listed
+  have no linked author to filter on, and the merged versions appear in the
+  later push that landed them. An unreadable repository still fails the day.
 - A commit whose diff Forgejo no longer holds, while its repository is still
   readable, is listed with its message and marked as having no diff instead of
   failing the day. Forgejo prunes commits that a force push or rebase left

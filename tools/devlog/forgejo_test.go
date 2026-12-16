@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -88,6 +89,13 @@ func TestSummarizeForgejoEventsExpandsTruncatedPush(t *testing.T) {
 		t.Errorf("pruned: commits = %+v, err = %v", commits, err)
 	}
 
+	// A superseded push yields nothing, not its unattributed listed commits.
+	gone := func(repo, baseHead, head string, total int) ([]commitRef, error) { return nil, errPushGone }
+	commits, _, _, err = summarizeForgejoEvents([]forgejoEvent{feedEvent(1, "commit_repo", "o/r", push, at)}, gone)
+	if err != nil || len(commits) != 0 {
+		t.Errorf("gone: commits = %+v, err = %v", commits, err)
+	}
+
 	// An initial push has no compare URL; its commits come from the head.
 	initial := `{"Commits":[{"Sha1":"e","Message":"five"}],"Len":3,"CompareURL":"","HeadCommit":{"Sha1":"e"}}`
 	var gotHead string
@@ -134,6 +142,41 @@ func TestFetchPushCommits(t *testing.T) {
 	commits, err = client.fetchPushCommits("o/r", "", "head", 3)
 	if err != nil || len(commits) != 3 || commits[2].SHA != "c1" {
 		t.Errorf("history: commits = %+v, err = %v", commits, err)
+	}
+}
+
+func TestFetchPushCommitsPrunedEnds(t *testing.T) {
+	readable := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/repos/o/r" && readable:
+			w.Write([]byte(`{}`))
+		case r.URL.Path == "/repos/o/r/git/commits/head" && readable:
+			w.Write([]byte(`{"sha":"head"}`))
+		case r.URL.Path == "/repos/o/r/commits" && r.URL.Query().Get("sha") == "head" && readable:
+			w.Write([]byte(`[{"sha":"head","commit":{"message":"two"}},{"sha":"c1","commit":{"message":"one"}},{"sha":"c0","commit":{"message":"root"}}]`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	client := &forgejoClient{baseURL: srv.URL, token: "t", http: srv.Client()}
+
+	// The base was force-pushed away: the newest commits from head.
+	commits, err := client.fetchPushCommits("o/r", "gone...head", "head", 2)
+	if err != nil || len(commits) != 2 || commits[1].SHA != "c1" {
+		t.Errorf("pruned base: commits = %+v, err = %v", commits, err)
+	}
+
+	// The head is gone too: the push was superseded.
+	if _, err := client.fetchPushCommits("o/r", "gone...lost", "lost", 2); !errors.Is(err, errPushGone) {
+		t.Errorf("pruned head: err = %v, want errPushGone", err)
+	}
+
+	// An unreadable repository also answers 404 and still fails.
+	readable = false
+	if _, err := client.fetchPushCommits("o/r", "gone...head", "head", 2); err == nil || errors.Is(err, errPushGone) {
+		t.Errorf("unreadable: err = %v", err)
 	}
 }
 

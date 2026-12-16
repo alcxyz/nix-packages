@@ -54,3 +54,15 @@ as the user's. The first decision bullet read:
   configured user, or whose author is not linked to an account. Drop commits
   linked to other authors, regardless of who committed or pushed them. Unlinked
   authors remain eligible because the user's author email may be unlinked.
+
+---
+
+Text replaced on 2026-12-16, when regenerating older days showed that pruned
+commits made them fail permanently. The activity-source bullet read:
+
+- Every configured activity source is required. GitHub searches paginate and
+  reject incomplete results, missing completeness metadata and totals beyond
+  the search limit. Forgejo push expansion must retrieve the whole push before
+  attribution filtering. A pruned base or truncated response fails the daily
+  generation instead of persisting a partial day. A complete expansion that
+  filters out all commits is still a successful empty result.

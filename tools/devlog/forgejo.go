@@ -181,17 +181,42 @@ func isForgejoUser(login string, users []string) bool {
 	return false
 }
 
+// errPushGone marks a truncated push whose head its repository no longer
+// holds: a later force push or rebase superseded it and Forgejo pruned it.
+var errPushGone = errors.New("push no longer in the repository")
+
 // fetchPushCommits lists attributable commits of a push the feed truncated: the
 // compare range "base...head", or for an initial push, which has none, the
 // newest total commits from head. Commits are not filtered by date: work
 // committed earlier and pushed now is first visible in this push, and work
 // reported on earlier days is skipped by the reported-commit record.
+//
+// A compare that answers 404 while the repository is readable means Forgejo
+// pruned an end of the range. With the head still present the base was
+// overwritten by a force push, whose commits are, as for an initial push, the
+// newest total from head. With the head gone too, the push itself was
+// superseded and errPushGone is returned. Forgejo also answers 404 for a
+// repository the token cannot read, which still fails.
 func (c *forgejoClient) fetchPushCommits(repo, baseHead, head string, total int) ([]commitRef, error) {
 	if baseHead != "" {
 		var list []forgejoCommit
 		seen := map[string]bool{}
 		for page := 1; page <= forgejoFeedMaxPages; page++ {
 			body, err := c.get(fmt.Sprintf("/repos/%s/compare/%s?page=%d&limit=%d", repo, baseHead, page, forgejoFeedPageSize))
+			var status *forgejoStatusError
+			if page == 1 && head != "" && errors.As(err, &status) && status.code == http.StatusNotFound {
+				if _, repoErr := c.get("/repos/" + repo); repoErr != nil {
+					return nil, err
+				}
+				_, headErr := c.get("/repos/" + repo + "/git/commits/" + url.PathEscape(head) + "?stat=false&verification=false&files=false")
+				if errors.As(headErr, &status) && status.code == http.StatusNotFound {
+					return nil, errPushGone
+				}
+				if headErr != nil {
+					return nil, headErr
+				}
+				return c.fetchHistoryCommits(repo, head, total)
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -217,7 +242,12 @@ func (c *forgejoClient) fetchPushCommits(repo, baseHead, head string, total int)
 		}
 		return nil, fmt.Errorf("Forgejo compare pagination limit reached")
 	}
+	return c.fetchHistoryCommits(repo, head, total)
+}
 
+// fetchHistoryCommits lists attributable commits among the newest total
+// commits from head.
+func (c *forgejoClient) fetchHistoryCommits(repo, head string, total int) ([]commitRef, error) {
 	var list []forgejoCommit
 	seen := map[string]bool{}
 	for page := 1; len(list) < total; page++ {
@@ -415,13 +445,19 @@ func summarizeForgejoEvents(events []forgejoEvent, pushCommits pushCommitsFunc) 
 	return commits, formatForgejoItems(prs, prOrder), formatForgejoItems(issues, issueOrder), nil
 }
 
-// expandPush refuses a truncated push when its full history is unavailable.
+// expandPush refuses a truncated push when its full history is unavailable,
+// except a push later superseded and pruned. That one yields no commits: its
+// listed commits cannot be attributed to an author, and the versions that were
+// merged appear in the later push that landed them.
 func expandPush(repo, compareURL, head string, listed, total int, pushCommits pushCommitsFunc) ([]commitRef, error) {
 	_, baseHead, ok := strings.Cut(compareURL, "/compare/")
 	if !ok && head == "" {
 		return nil, fmt.Errorf("push to %s lists %d of %d commits without a head", repo, listed, total)
 	}
 	all, err := pushCommits(repo, baseHead, head, total)
+	if errors.Is(err, errPushGone) {
+		return []commitRef{}, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("list commits of push to %s: %w", repo, err)
 	}
