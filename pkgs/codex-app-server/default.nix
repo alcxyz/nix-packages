@@ -9,19 +9,19 @@ let
   sources = {
     x86_64-linux = {
       target = "x86_64-unknown-linux-musl";
-      hash = "sha256-ln976X4gDqSJGXR//sDMWICDdIvBFG1dD+OIzpo9xYY=";
+      hash = "sha256-62FhghI4xcqPcIh8QTlWMDpS9xH7L7J1G01q9oSiXIg=";
     };
     aarch64-linux = {
       target = "aarch64-unknown-linux-musl";
-      hash = "sha256-1kvyr0jwAmRwQ80r9BbV3bLHD0jrmmRxWFvqLNWGAdk=";
+      hash = "sha256-xjqA0A/3cFy9oinJhZVEwLBjWrfCXwnHDAFhmJ92xNc=";
     };
     x86_64-darwin = {
       target = "x86_64-apple-darwin";
-      hash = "sha256-y9ymrDwVEoYekTfPAvxEBul/X9IIul6SbKdmRYLcd2w=";
+      hash = "sha256-RwyKv+ScF/BWARP5TFVGmCvkhVvzdlzh2VLuTb7y6jE=";
     };
     aarch64-darwin = {
       target = "aarch64-apple-darwin";
-      hash = "sha256-4pyXLJEGEFmkQSdP6/QuNyxAgvmi50TeDc4tMbPcxnU=";
+      hash = "sha256-ksn2WDQorVB//qPrWs6wF+sDThLbQJebdo2ZNZtZRgU=";
     };
   };
 
@@ -31,7 +31,7 @@ let
 in
 stdenv.mkDerivation (finalAttrs: {
   pname = "codex-app-server";
-  version = "0.178.0";
+  version = "0.179.0";
 
   src = fetchurl {
     url = "https://github.com/openai/codex/releases/download/rust-v${finalAttrs.version}/codex-app-server-package-${source.target}.tar.gz";
