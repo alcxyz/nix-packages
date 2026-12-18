@@ -8,19 +8,19 @@ let
   sources = {
     x86_64-linux = {
       artifact = "workmux-linux-amd64";
-      hash = "sha256-0oWW32HEcVbJ0MOkr/JKCubaR+OGW+a6cIQ1q4RLZ6I=";
+      hash = "sha256-3+U58ji5Kpi6iCEpaX3WCHCuQG+PFyF7455IO+bESV4=";
     };
     aarch64-linux = {
       artifact = "workmux-linux-arm64";
-      hash = "sha256-AWTin2KDh/h5IYpMC6TUPVAGuu5+W/Yn0E5s8/mObrc=";
+      hash = "sha256-Qg/9hNZEv8zH2XEoXXHwEDyqQVwAeUq1lhmaEFMVvew=";
     };
     x86_64-darwin = {
       artifact = "workmux-darwin-amd64";
-      hash = "sha256-GJ8j9teot6j6QCVgi3U8CY099+6/IRq12H6bQDTbFTw=";
+      hash = "sha256-EWK21T7RBergPDAvsR2QmKplM3d/Z8vmpdd7eyrgJaM=";
     };
     aarch64-darwin = {
       artifact = "workmux-darwin-arm64";
-      hash = "sha256-0QZ2UItUVboEhpS7vvesM9MUkWeUIO/YxZDUBB87v9w=";
+      hash = "sha256-raPvS++2aEzDXBvJBrg8e/KXuKLANUo5K+yntUWPl2A=";
     };
   };
 
@@ -30,7 +30,7 @@ let
 in
 stdenvNoCC.mkDerivation (finalAttrs: {
   pname = "workmux";
-  version = "0.1.288";
+  version = "0.1.289";
 
   src = fetchurl {
     url = "https://github.com/raine/workmux/releases/download/v${finalAttrs.version}/${source.artifact}.tar.gz";
