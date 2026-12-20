@@ -19,7 +19,7 @@
 }:
 
 let
-  version = "1.27b";
+  version = "1.27.1b";
 
   policies = {
     DisableAppUpdate = true;
@@ -35,8 +35,8 @@ let
       url = "https://github.com/zen-browser/desktop/releases/download/${version}/zen.linux-x86_64.tar.xz";
 
       # Upstream (hex) SHA256:
-      # c712dcead842fa7273be1d4d7b3e03919d9fb28235b5dda9be0dfe7955737133
-      hash = "sha256-xxLc6thC+nJzvh1Nez4DkZ2fsoI1td2pvg3+eVVzcTM=";
+      # 5191e6107b8bd476addcc1e0997a35f4eb9092a106761578c32f75b9f58a25a9
+      hash = "sha256-UZHmEHuL1Hat3MHgmXo19OuQkqEGdhV4wy91ufWKJak=";
     };
 
     nativeBuildInputs = [
