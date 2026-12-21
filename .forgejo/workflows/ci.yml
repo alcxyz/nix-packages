@@ -167,6 +167,9 @@ jobs:
           apt-get update
           apt-get install -y jq python3 sudo shellcheck gawk ripgrep
 
+      - name: Test Forgejo check reuse
+        run: node --test scripts/forgejo/verified-checks.test.mjs
+
       - name: Test package update automation
         run: |
           scripts/ci/test-auto-merge-update-prs.sh
