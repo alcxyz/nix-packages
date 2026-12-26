@@ -7,11 +7,11 @@
 
 stdenv.mkDerivation rec {
   pname = "omniwm";
-  version = "0.9.6";
+  version = "0.9.7";
 
   src = fetchurl {
     url = "https://github.com/BarutSRB/OmniWM/releases/download/v${version}/OmniWM-v${version}.zip";
-    hash = "sha256-MW984DNMTd8l9HUG8Xpg4y9SQWYh6cvoYJOHU1LiuyU=";
+    hash = "sha256-EzzOEka6YlP/NpgUCiP9Hvt9tIA2FyQTb8kyjh3eeAg=";
   };
 
   nativeBuildInputs = [ unzip ];
