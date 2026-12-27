@@ -66,3 +66,15 @@ commits made them fail permanently. The activity-source bullet read:
   attribution filtering. A pruned base or truncated response fails the daily
   generation instead of persisting a partial day. A complete expansion that
   filters out all commits is still a successful empty result.
+
+---
+
+Text replaced on 2026-12-27, when a push that merged another project's 7322
+commits held back every later day. The activity-source bullet read:
+
+- Every configured activity source is required. GitHub searches paginate and
+  reject incomplete results, missing completeness metadata and totals beyond
+  the search limit. Forgejo push expansion must retrieve the whole push before
+  attribution filtering. A truncated response fails the daily generation
+  instead of persisting a partial day. A complete expansion that filters out
+  all commits is still a successful empty result.

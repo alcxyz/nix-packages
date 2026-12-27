@@ -180,6 +180,49 @@ func TestFetchPushCommitsPrunedEnds(t *testing.T) {
 	}
 }
 
+func TestFetchPushCommitsImportedHistory(t *testing.T) {
+	readable := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/repos/o/r" && readable:
+			w.Write([]byte(`{}`))
+		case r.URL.Path == "/repos/o/r/git/commits/own" && readable:
+			w.Write([]byte(`{"sha":"own","author":{"login":"USER"},"commit":{"message":"merge upstream\n\nbody"}}`))
+		case r.URL.Path == "/repos/o/r/git/commits/other" && readable:
+			w.Write([]byte(`{"sha":"other","author":{"login":"other"},"commit":{"message":"merge upstream"}}`))
+		case strings.HasPrefix(r.URL.Path, "/repos/o/r/compare/"), r.URL.Path == "/repos/o/r/commits":
+			t.Errorf("the whole range was requested: %s", r.URL)
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	client := &forgejoClient{baseURL: srv.URL, users: []string{"user"}, http: srv.Client()}
+	const imported = forgejoFeedMaxPages*forgejoFeedPageSize + 1
+
+	for _, baseHead := range []string{"base...own", ""} {
+		commits, err := client.fetchPushCommits("o/r", baseHead, "own", imported)
+		if err != nil || len(commits) != 1 || commits[0].SHA != "own" || commits[0].Message != "merge upstream" {
+			t.Errorf("range %q: commits = %+v, err = %v", baseHead, commits, err)
+		}
+	}
+
+	commits, err := client.fetchPushCommits("o/r", "base...other", "other", imported)
+	if err != nil || len(commits) != 0 {
+		t.Errorf("another author's head: commits = %+v, err = %v", commits, err)
+	}
+
+	if _, err := client.fetchPushCommits("o/r", "base...lost", "lost", imported); !errors.Is(err, errPushGone) {
+		t.Errorf("pruned head: err = %v, want errPushGone", err)
+	}
+
+	readable = false
+	if _, err := client.fetchPushCommits("o/r", "base...own", "own", imported); err == nil || errors.Is(err, errPushGone) {
+		t.Errorf("unreadable: err = %v", err)
+	}
+}
+
 func TestExpandedPushAttribution(t *testing.T) {
 	for _, mode := range []string{"compare", "history"} {
 		for _, onlyOthers := range []bool{false, true} {

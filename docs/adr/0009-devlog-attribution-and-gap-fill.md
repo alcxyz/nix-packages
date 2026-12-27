@@ -1,7 +1,7 @@
 # ADR-0009: Devlog attribution and gap-fill deduplication
 
 **Status:** Accepted
-**Date:** 2026-10-14, updated 2026-11-05, 2026-12-15 and 2026-12-16
+**Date:** 2026-10-14, updated 2026-11-05, 2026-12-15, 2026-12-16 and 2026-12-27
 **History:** [replaced text](archive/0009-devlog-attribution-and-gap-fill-history.md)
 **Applies to:** `tools/devlog/`
 
@@ -34,9 +34,14 @@ for both cases; the user approved the following policies before implementation.
 - Every configured activity source is required. GitHub searches paginate and
   reject incomplete results, missing completeness metadata and totals beyond
   the search limit. Forgejo push expansion must retrieve the whole push before
-  attribution filtering. A truncated response fails the daily generation
-  instead of persisting a partial day. A complete expansion that filters out
-  all commits is still a successful empty result.
+  attribution filtering, up to 2000 commits. A truncated response fails the
+  daily generation instead of persisting a partial day. A complete expansion
+  that filters out all commits is still a successful empty result.
+- A push of more than 2000 commits imports another project's history, whose
+  authors have no account and would all count as the user's. Forgejo also reads
+  the whole range before it answers, which timed out and held back every later
+  day. Such a push contributes its head alone, and the run logs how many
+  commits it left out. Own commits below the head are lost to the devlog.
 - Forgejo prunes commits that a force push or rebase left unreachable, so a
   push's compare range can stop resolving. When it answers 404 while the
   repository is readable, a push whose head remains overwrote a base that is
