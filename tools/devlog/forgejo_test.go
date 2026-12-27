@@ -180,6 +180,34 @@ func TestFetchPushCommitsPrunedEnds(t *testing.T) {
 	}
 }
 
+func TestFetchPushCommitsForcePush(t *testing.T) {
+	listed := `{"sha":"c3","commit":{"message":"three"}},{"sha":"c2","commit":{"message":"two"}}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch {
+		case r.URL.Path == "/repos/o/r/compare/base...head":
+			// From the merge base: with a commit that the base had already.
+			fmt.Fprintf(w, `{"commits":[%s,{"sha":"c1","commit":{"message":"one"}}]}`, listed)
+		case r.URL.Path == "/repos/o/r/commits" && q.Get("sha") == "head" && q.Get("not") == "base":
+			if q.Get("page") == "1" {
+				fmt.Fprintf(w, `[%s]`, listed)
+			} else {
+				w.Write([]byte(`[]`))
+			}
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	client := &forgejoClient{baseURL: srv.URL, http: srv.Client()}
+
+	commits, err := client.fetchPushCommits("o/r", "base...head", "head", 2)
+	if err != nil || len(commits) != 2 || commits[0].SHA != "c3" || commits[1].SHA != "c2" {
+		t.Errorf("commits = %+v, err = %v", commits, err)
+	}
+}
+
 func TestFetchPushCommitsImportedHistory(t *testing.T) {
 	readable := true
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

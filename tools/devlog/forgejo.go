@@ -224,7 +224,7 @@ func (c *forgejoClient) fetchPushCommits(repo, baseHead, head string, total int)
 				if headErr != nil {
 					return nil, headErr
 				}
-				return c.fetchHistoryCommits(repo, head, total)
+				return c.fetchHistoryCommits(repo, head, "", total)
 			}
 			if err != nil {
 				return nil, err
@@ -245,13 +245,20 @@ func (c *forgejoClient) fetchPushCommits(repo, baseHead, head string, total int)
 			if len(list) == total {
 				return toCommitRefs(repo, c.users, list), nil
 			}
+			if len(list) > total && head != "" {
+				// Forgejo compares from the merge base. After a force push that
+				// is older than the base, so the range holds commits the base
+				// had already. Ask for those that only the head has.
+				base, _, _ := strings.Cut(baseHead, "...")
+				return c.fetchHistoryCommits(repo, head, base, total)
+			}
 			if len(list) > total || len(result.Commits) == 0 {
 				return nil, fmt.Errorf("incomplete Forgejo compare")
 			}
 		}
 		return nil, fmt.Errorf("Forgejo compare pagination limit reached")
 	}
-	return c.fetchHistoryCommits(repo, head, total)
+	return c.fetchHistoryCommits(repo, head, "", total)
 }
 
 // fetchPushHead lists the head of a push alone, if it is attributable.
@@ -278,8 +285,8 @@ func (c *forgejoClient) fetchPushHead(repo, head string) ([]commitRef, error) {
 }
 
 // fetchHistoryCommits lists attributable commits among the newest total
-// commits from head.
-func (c *forgejoClient) fetchHistoryCommits(repo, head string, total int) ([]commitRef, error) {
+// commits from head, without those reachable from base if it is set.
+func (c *forgejoClient) fetchHistoryCommits(repo, head, base string, total int) ([]commitRef, error) {
 	var list []forgejoCommit
 	seen := map[string]bool{}
 	for page := 1; len(list) < total; page++ {
@@ -288,6 +295,9 @@ func (c *forgejoClient) fetchHistoryCommits(repo, head string, total int) ([]com
 		}
 		q := url.Values{}
 		q.Set("sha", head)
+		if base != "" {
+			q.Set("not", base)
+		}
 		q.Set("page", fmt.Sprint(page))
 		q.Set("limit", fmt.Sprint(forgejoFeedPageSize))
 		q.Set("stat", "false")

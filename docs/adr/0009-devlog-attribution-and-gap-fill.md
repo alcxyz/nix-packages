@@ -42,6 +42,9 @@ for both cases; the user approved the following policies before implementation.
   the whole range before it answers, which timed out and held back every later
   day. Such a push contributes its head alone, and the run logs how many
   commits it left out. Own commits below the head are lost to the devlog.
+- Forgejo compares from the merge base. After a force push the range can so hold
+  commits that the overwritten base had already. When it lists more commits than
+  were pushed, only those that the head has and the base does not are read.
 - Forgejo prunes commits that a force push or rebase left unreachable, so a
   push's compare range can stop resolving. When it answers 404 while the
   repository is readable, a push whose head remains overwrote a base that is
