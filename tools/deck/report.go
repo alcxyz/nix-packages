@@ -452,6 +452,8 @@ type reporter struct {
 	refused []reportRefusal
 	// done holds the asks deck has done and still gets.
 	done map[string]bool
+	// sentAt is the time in the last report that was sent.
+	sentAt time.Time
 	// groups is what the last report had for each group item.
 	groups map[string]groupSeen
 	// problem is the last failure to report, and leftOut how many threads
@@ -542,6 +544,20 @@ func (r *reporter) groupCauses(rep *threadReport) {
 	}
 }
 
+// laterThanLast gives every report a later time than the one before it. Several
+// are made from the same facts, and the receiver refuses another one of the same
+// time, since it cannot tell which is newer. Each step is too small to make old
+// facts look current.
+func (r *reporter) laterThanLast(rep *threadReport) {
+	// The receiver gets the wall clock alone. With its monotonic reading, After
+	// would not see that the clock was set back.
+	rep.MadeAt = rep.MadeAt.Round(0)
+	if !rep.MadeAt.After(r.sentAt) {
+		rep.MadeAt = r.sentAt.Add(time.Microsecond)
+	}
+	r.sentAt = rep.MadeAt
+}
+
 // report sends rep, unless err says it could not be made, and gives what was
 // asked for in return.
 func (r *reporter) report(ctx context.Context, rep threadReport, err error) []reportAsk {
@@ -553,6 +569,7 @@ func (r *reporter) report(ctx context.Context, rep threadReport, err error) []re
 	if err == nil {
 		rep.Refused = r.refused
 		r.groupCauses(&rep)
+		r.laterThanLast(&rep)
 		asks, err = r.send(ctx, rep)
 	}
 	switch {

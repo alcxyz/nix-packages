@@ -34,6 +34,8 @@ one configured address. Without the section nothing is sent.
 - **A report is as old as its facts.** It carries the time its oldest facts
   were read, not the time it was sent, and how long it counts. When a command
   keeps failing or the host is off, the receiver sees the report expire.
+  Another report from the same facts is a microsecond later, so the receiver can
+  tell which of two is newer.
 - **Two requests are possible: settle, and accept as done.** Both only change
   how T3 or the overview files a thread, and the owner can undo both. deck runs
   the existing acknowledge command for one and a new optional

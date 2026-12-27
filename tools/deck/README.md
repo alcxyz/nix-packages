@@ -574,7 +574,9 @@ A report is a `PUT` with everything deck knows, and replaces the one before it:
 
 - `madeAt` is when the oldest facts in the report were read. When the facts stop
   refreshing it stands still, so the receiver sees a report that grows old and
-  passes `validMinutes`. deck sends nothing until every listed instance has facts.
+  passes `validMinutes`. Another report from the same facts is a microsecond later
+  than the one before, so that no two have the same time and the receiver can tell
+  which is newer. deck sends nothing until every listed instance has facts.
 - `state` is `waiting`, `stalled`, `running`, `settle` (ready to be settled) or
   `settled` (settled, but maybe not done). Settled threads that are done are left
   out. A group deck does not know stops the reports, with a line in the log.

@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -663,6 +664,57 @@ func TestReportAsks(t *testing.T) {
 		rt.pass(ctx)
 		expect(t, rt, []string{}, nil)
 	})
+}
+
+// Several reports come from the same facts, and still no two have the same time.
+func TestReportTimesGoUp(t *testing.T) {
+	rt := newReportTest(t)
+	rt.set(fakeThread{id: "a", group: "user"})
+	rt.read()
+	ctx := context.Background()
+	sent := func() []string {
+		var times []string
+		for _, r := range rt.recv.reports {
+			times = append(times, r["madeAt"].(string))
+		}
+		rt.recv.reports = nil
+		return times
+	}
+	rt.pass(ctx)
+	rt.pass(ctx)
+	// One that fails may have arrived all the same.
+	rt.recv.status = http.StatusBadGateway
+	rt.pass(ctx)
+	rt.recv.status = 0
+	rt.pass(ctx)
+	want := []string{}
+	for _, n := range []time.Duration{0, 1, 3} {
+		want = append(want, testClock.Add(n*time.Microsecond).Format(time.RFC3339Nano))
+	}
+	if got := sent(); !slices.Equal(got, want) {
+		t.Errorf("times %q, not %q", got, want)
+	}
+
+	// New facts have their own time.
+	later := testClock.Add(time.Minute)
+	rt.deck.now = func() time.Time { return later }
+	rt.read()
+	rt.pass(ctx)
+	if got := sent(); !slices.Equal(got, []string{later.Format(time.RFC3339Nano)}) {
+		t.Errorf("time %q, not that of the new facts", got)
+	}
+}
+
+// Only the wall clock is sent, so only that may count when the clock is set back.
+func TestReportTimeIsTheWallClock(t *testing.T) {
+	var r reporter
+	rep := threadReport{MadeAt: time.Now()}
+	r.laterThanLast(&rep)
+	for name, at := range map[string]time.Time{"sent": rep.MadeAt, "kept": r.sentAt} {
+		if at != at.Round(0) {
+			t.Errorf("the time %s has a monotonic reading: %v", name, at)
+		}
+	}
 }
 
 // The loop runs beside the others and stops with them.
