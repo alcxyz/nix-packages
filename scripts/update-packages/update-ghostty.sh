@@ -12,13 +12,14 @@ current_version=$(sed -n 's/.*version = "\([^"]*\)".*/\1/p' "$PKG_FILE" | head -
 echo "Current: $current_version"
 
 # ── latest release ─────────────────────────────────────────────────────────────
-# Ghostty uses git tags only — no GitHub Releases — so use the tags API.
-api_response=$(curl -fsSL \
-  -H "Accept: application/vnd.github+json" \
-  ${GITHUB_TOKEN:+-H "Authorization: Bearer $GITHUB_TOKEN"} \
-  "https://api.github.com/repos/ghostty-org/ghostty/tags?per_page=1")
-
-latest_tag=$(python3 -c "import sys,json; print(json.loads(sys.stdin.read())[0]['name'])" <<< "$api_response")
+# Ghostty uses git tags only, no GitHub Releases. The repository also tags its
+# library (vt-1.1.0) and moving builds (tip), so take the highest vX.Y.Z tag.
+latest_tag=$(git ls-remote --refs --tags https://github.com/ghostty-org/ghostty.git 'v*' |
+  sed -nE 's|.*refs/tags/(v[0-9]+\.[0-9]+\.[0-9]+)$|\1|p' | sort -V | tail -n1)
+if [[ -z "$latest_tag" ]]; then
+  echo "No Ghostty release tag found" >&2
+  exit 1
+fi
 latest_version="${latest_tag#v}"
 echo "Latest:  $latest_version"
 
