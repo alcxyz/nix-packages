@@ -157,7 +157,7 @@ func newDeck(cfg Config, cache *SummaryCache, models map[string][]ModelConfig, r
 }
 
 // run starts the facts loop of every instance, the summary dispatcher and,
-// with [live] configured, the live alerts. Cancelling ctx stops them, their
+// where configured, the live alerts and the reports. Cancelling ctx stops them, their
 // commands and any action still running; wait then waits for them. The
 // pages-only mode starts only the live alerts.
 func (d *Deck) run(ctx context.Context) {
@@ -181,6 +181,14 @@ func (d *Deck) run(ctx context.Context) {
 			defer d.work.Done()
 			d.factsLoop(ctx, in)
 		}(in)
+	}
+	if d.cfg.Report != nil {
+		r := newReporter(d)
+		d.work.Add(1)
+		go func() {
+			defer d.work.Done()
+			r.loop(ctx)
+		}()
 	}
 	d.work.Add(1)
 	go func() {

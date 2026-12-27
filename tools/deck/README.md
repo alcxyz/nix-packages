@@ -38,6 +38,9 @@ which the consumer installs, and parses their JSON:
 | `t3-thread-overview-group REPORT.json STATUS.json` | the overview's sections and counts |
 | `t3-thread-overview-ack ID@SETTLED_AT` and `--forget ID` | accepting a settled thread as done, and undoing it |
 
+A sixth, `t3-thread-settle --db PATH ID`, is optional and only for
+[reports to another service](#reports-to-another-service).
+
 Every 60 seconds (and when the page is opened on facts older than 15
 seconds) deck refreshes each instance's facts. A failing or slow command never
 blocks the page: it shows the last good facts, their time and the error.
@@ -130,6 +133,7 @@ status = "t3-thread-status"
 messages = "t3-thread-messages"
 group = "t3-thread-overview-group"
 ack = "t3-thread-overview-ack"
+# settle = "t3-thread-settle"  # optional, no default; see Reports to another service
 
 [[threads.instance]]
 name = "main"                                   # [a-z0-9-]
@@ -146,6 +150,12 @@ description = "Development activity" # optional, one line
 [live]                   # optional; see Live tiles and alerts
 notify = ["/path/to/notify", "--class", "live", "{text}", "--link", "{link}"]
 stateFile = "/home/user/.local/state/deck/live.json" # optional; default described below
+
+[report]                 # optional; see Reports to another service
+url = "https://collect.example.com/v1/report"
+tokenFile = "/run/secrets/deck-report"
+instances = ["main"]     # required: only these instances' threads are sent
+validMinutes = 15        # default
 ```
 
 `summaryRole` is also included in `summaryRoles` when absent. The offered
@@ -512,6 +522,90 @@ nothing. The record follows these rules:
   nothing; after 24 hours absent the record is dropped.
 - **Stopping deck** saves what the check had done, so a sent alert is never
   sent again after a restart.
+
+## Reports to another service
+
+With `[report]` set, the dashboard sends what it knows of the threads to
+another service every 30 seconds, and does the two things that service may ask
+for in return ([ADR-0020](../../docs/adr/0020-deck-reports-threads.md)).
+Without the section it sends nothing. The pages-only mode refuses it.
+
+- `instances` names the instances to send and has no default, so the threads of
+  an instance added later stay on the host until it is named here. Each needs an
+  `https` `webURL`.
+- `url` is an `https` address. `http` works only for a loopback host.
+- `tokenFile` holds one bearer token. deck reads it for every report, never logs
+  it and follows no redirect.
+
+A report is a `PUT` with everything deck knows, and replaces the one before it:
+
+```json
+{
+  "version": 1,
+  "madeAt": "2026-10-20T12:00:00Z",
+  "validMinutes": 15,
+  "items": [
+    {
+      "id": "thread-main:thread-a1",
+      "cause": "since-2026-10-20T09:00:00Z",
+      "from": "Thread",
+      "title": "Roll out the widget service",
+      "why": "You pick a rollout window",
+      "needs": true,
+      "since": "2026-10-20T09:00:00Z",
+      "action": "Answer",
+      "thread": "main:thread-a1"
+    }
+  ],
+  "threads": [
+    {
+      "id": "main:thread-a1",
+      "state": "waiting",
+      "title": "Roll out the widget service",
+      "area": "widgets",
+      "since": "2026-10-20T09:00:00Z",
+      "ask": "You pick a rollout window",
+      "facts": [["Progress", "60 %"], ["Pull request", "#7, open"]],
+      "link": "https://t3.example.com/environment/thread-a1"
+    }
+  ]
+}
+```
+
+- `madeAt` is when the oldest facts in the report were read. When the facts stop
+  refreshing it stands still, so the receiver sees a report that grows old and
+  passes `validMinutes`. deck sends nothing until every listed instance has facts.
+- `state` is `waiting`, `stalled`, `running`, `settle` (ready to be settled) or
+  `settled` (settled, but maybe not done). Settled threads that are done are left
+  out. A group deck does not know stops the reports, with a line in the log.
+- A thread carries its title, project, link and times, its open PRs, and the
+  short texts the page shows: those of its summary, its `Settle:` line, what it
+  left for you and what it waits for. Messages are never sent. Long texts are cut.
+- `items` has one entry for each waiting thread that is not snoozed, and one each
+  for all stalled, all finished and all maybe not done threads. `cause` changes
+  when a thread stops again, or one joins the others, and not when one leaves.
+  After a restart of deck the cause of the last three may change once.
+- At most 500 threads and 200 items are sent, those that wait on you first. The
+  log says how many threads were left out.
+
+The receiver answers 204, or 200 with what the owner asks for:
+
+```json
+{"asks": [{"id": "K3", "do": "settle", "thread": "main:thread-c3", "mark": "9c1f"}]}
+```
+
+- `do` is `settle` for a thread in the state `settle`, or `accept`, as done, for
+  one in the state `settled`. deck does nothing else.
+- `mark` is the one the thread had in the report. deck reads the threads again
+  first and does nothing when the mark or the state is another one by now, such as
+  after a new run, message or settlement.
+- `accept` runs the `ack` command. `settle` runs `commands.settle` as
+  `t3-thread-settle --db PATH ID`. That command returns once T3's database shows
+  the thread as settled, and fails for a thread that is working, with a first
+  line on stderr that says why. Without `commands.settle` the finished threads
+  carry no `mark`, so nobody can ask.
+- deck then reports again at once. When it could not do something, that report
+  says so once: `"refused": [{"ask": "K3", "why": "It failed: the thread is working"}]`.
 
 ## Dashboard and pages-only modes
 

@@ -39,6 +39,21 @@ type Config struct {
 	// Live alerts the owner when a live page turns to "needs action"
 	// (ADR-0013); nil sends no alerts.
 	Live *LiveConfig `toml:"live"`
+	// Report sends the threads to another service (ADR-0020); nil sends
+	// nothing.
+	Report *ReportConfig `toml:"report"`
+}
+
+// ReportConfig says where the threads go, and of which instances.
+type ReportConfig struct {
+	URL       string `toml:"url"`
+	TokenFile string `toml:"tokenFile"`
+	// Instances has no default, so an instance added later is not sent
+	// without anybody saying so.
+	Instances []string `toml:"instances"`
+	// ValidMinutes is how long after its facts were read a report still
+	// counts at the receiver.
+	ValidMinutes int `toml:"validMinutes"`
 }
 
 // LiveConfig names the command deck runs when a live page needs action, and
@@ -139,6 +154,9 @@ type CommandsConfig struct {
 	Messages  string `toml:"messages"`
 	Group     string `toml:"group"`
 	Ack       string `toml:"ack"`
+	// Settle settles a thread when the receiver of the reports asks for it.
+	// It has no default: without it deck settles nothing.
+	Settle string `toml:"settle"`
 }
 
 var instanceNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
@@ -359,6 +377,48 @@ func (c *Config) normalize() error {
 			return fmt.Errorf("threads.instance %q: webURL %q must be an http or https URL", in.Name, in.WebURL)
 		}
 		in.WebURL = strings.TrimRight(in.WebURL, "/")
+	}
+
+	if c.Report != nil {
+		return c.Report.normalize(c)
+	}
+	return nil
+}
+
+func (r *ReportConfig) normalize(c *Config) error {
+	if c.pagesOnly() {
+		return errors.New("report needs thread instances: the pages-only mode knows no threads")
+	}
+	u, err := url.Parse(r.URL)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" ||
+		u.Scheme != "https" && !(u.Scheme == "http" && isLoopbackHost(u.Hostname())) {
+		// The address is not repeated: it may hold a password.
+		return errors.New("report.url must be an https URL without credentials or a query (http only for this host)")
+	}
+	if !filepath.IsAbs(r.TokenFile) {
+		return errors.New("report.tokenFile must be an absolute path")
+	}
+	if len(r.Instances) == 0 {
+		return errors.New("report.instances must name the instances whose threads may leave this host")
+	}
+	for i, name := range r.Instances {
+		in, ok := c.instance(name)
+		switch {
+		case !ok:
+			return fmt.Errorf("report.instances: %q is not a threads.instance", name)
+		case oneOf(name, r.Instances[:i]):
+			return fmt.Errorf("report.instances names %q twice", name)
+		case len(name) > 40:
+			return fmt.Errorf("report.instances: the name %q is longer than 40 characters", name)
+		case !strings.HasPrefix(strings.ToLower(in.WebURL), "https://"):
+			return fmt.Errorf("report.instances: the webURL of %q must be an https URL", name)
+		}
+	}
+	if r.ValidMinutes == 0 {
+		r.ValidMinutes = 15
+	}
+	if r.ValidMinutes < 1 || r.ValidMinutes > 8*24*60 {
+		return errors.New("report.validMinutes must be 1 to 11520")
 	}
 	return nil
 }

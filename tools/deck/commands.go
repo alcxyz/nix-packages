@@ -305,6 +305,17 @@ type Commands struct {
 	timeout time.Duration
 }
 
+// commandError is a command that failed by itself, with its stderrHint.
+type commandError struct {
+	name string
+	err  error
+	hint string
+}
+
+func (e *commandError) Error() string { return fmt.Sprintf("%s: %v%s", e.name, e.err, e.hint) }
+
+func (e *commandError) Unwrap() error { return e.err }
+
 func (c Commands) run(parent context.Context, name string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(parent, c.timeout)
 	defer cancel()
@@ -321,7 +332,7 @@ func (c Commands) run(parent context.Context, name string, args ...string) ([]by
 		if ctx.Err() == context.DeadlineExceeded {
 			return nil, fmt.Errorf("%s timed out after %s", name, c.timeout)
 		}
-		return nil, fmt.Errorf("%s: %w%s", name, err, stderrHint(stderr.Bytes()))
+		return nil, &commandError{name: name, err: err, hint: stderrHint(stderr.Bytes())}
 	}
 	return stdout.Bytes(), nil
 }
@@ -401,6 +412,15 @@ func (c Commands) group(ctx context.Context, report []byte, status []byte) (Grou
 
 func (c Commands) ack(ctx context.Context, args []string) error {
 	_, err := c.run(ctx, c.cfg.Ack, args...)
+	return err
+}
+
+// settle settles one thread in T3. The command refuses one that is working.
+func (c Commands) settle(ctx context.Context, in InstanceConfig, id string) error {
+	if !validThreadID(id) {
+		return fmt.Errorf("invalid thread ID %q", id)
+	}
+	_, err := c.run(ctx, c.cfg.Settle, "--db", in.DB, id)
 	return err
 }
 

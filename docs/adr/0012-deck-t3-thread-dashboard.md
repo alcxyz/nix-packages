@@ -1,7 +1,8 @@
 # ADR-0012: deck, a live T3 thread dashboard
 
 **Status:** Accepted
-**Date:** 2026-10-20, updated 2026-10-24 (summary interval, per #642), 2026-11-04 (role choice, final message length)
+**Date:** 2026-10-20, updated 2026-10-24 (summary interval, per #642), 2026-11-04 (role choice, final message length), 2026-12-27 (reports to another service, per [ADR-0020](0020-deck-reports-threads.md))
+**History:** [replaced text](archive/0012-deck-t3-thread-dashboard-history.md)
 **Applies to:** `tools/deck/`
 
 ## Context
@@ -31,7 +32,9 @@ nix-packages #595.
 that runs T3 and reached through an authenticating proxy.
 
 - **The adapter commands are deck's only view of T3.** deck runs the five
-  commands, with paths from its configuration, and parses their JSON; it has
+  commands, and an optional one that settles a thread
+  ([ADR-0020](0020-deck-reports-threads.md)), with paths from its
+  configuration, and parses their JSON; it has
   no SQL of its own, so a T3 schema change is fixed in the consumer's
   commands and their contract tests. Arguments are passed as separate argv
   entries, never through a shell, and IDs are checked against the commands'
@@ -84,10 +87,11 @@ that runs T3 and reached through an authenticating proxy.
 - **deck checks the proxy's token itself.** Every route but the health check
   needs the OIDC ID token the proxy forwards: issuer, audience, expiry and a
   required group are verified against the issuer's published keys, so the
-  proxy is not the only check. POST requests, the only ones that change
-  anything, also need an `Origin` equal to the configured public origin. A
-  development flag turns the token check off, and only on a loopback listen
-  address.
+  proxy is not the only check. POST requests, the only requests to deck
+  that change anything, also need an `Origin` equal to the configured public
+  origin. A development flag turns the token check off, and only on a loopback
+  listen address. What the answer to a report asks for does not come in as a
+  request (ADR-0020).
 - **The page is server-rendered.** Go templates escape all thread text; a
   small embedded script filters, sorts, highlights what is new since the
   last visit and refreshes the page data every minute by fetching a
@@ -103,7 +107,8 @@ that runs T3 and reached through an authenticating proxy.
   it needs a push job, a store and a second deployment, its data is as old as
   the last push, and acknowledging a thread would need a path back to the
   host. Running beside T3 reads current facts directly through the existing
-  commands.
+  commands. deck can also send its threads to such an app, beside this
+  dashboard and not instead of it (ADR-0020).
 - **Build the dashboard into a T3 fork.** Rejected: T3 is packaged from
   upstream builds, and carrying a UI feature in a fork means rebasing it on
   every release. The overview's rules also live in the consumer's commands,
