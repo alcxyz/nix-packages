@@ -33,7 +33,8 @@ type inventory struct {
 	// like its host; nixfleet reboot gives them the node gates (ADR-0010).
 	KubernetesNodes []string
 	// KubernetesContext is the kubeconfig context of their cluster; empty
-	// uses the current context.
+	// uses the current context, or says that there is no cluster when
+	// KubernetesNodes is empty too.
 	KubernetesContext string
 	// KubernetesCorePriorityClass marks the cluster's core services: nixfleet
 	// reboot counts their single-instance Pods per node and reboots nodes
@@ -480,6 +481,12 @@ func (inv *inventory) isInteractive(host string) bool {
 
 func (inv *inventory) isKubernetesNode(host string) bool {
 	return contains(inv.KubernetesNodes, host)
+}
+
+// hasCluster reports whether the inventory names a Kubernetes cluster, by its
+// nodes or its context. Without one nothing asks kubectl.
+func (inv *inventory) hasCluster() bool {
+	return len(inv.KubernetesNodes) > 0 || inv.KubernetesContext != ""
 }
 
 // group returns the serial group host belongs to, or nil.

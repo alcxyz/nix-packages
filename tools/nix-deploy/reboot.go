@@ -38,7 +38,9 @@ Policies:
                     k8s-node-power reboot, with the node options below. A
                     host the cluster lists as a node but kubernetesNodes does
                     not is refused. Node reboots never overlap, even across
-                    groups.
+                    groups. An inventory with neither kubernetesNodes nor
+                    kubernetesContext has no cluster: no host is a node, and
+                    none is asked.
   serial group      Before a member goes down, every other member of its
                     serial group must pass the group's readyCommand; after it
                     returns, the member itself must. Each gate is retried
@@ -1031,7 +1033,7 @@ func (f *fleetReboot) decide(t *rebootTarget, h hostStatus, cluster clusterStatu
 	case !cluster.Reachable && t.node:
 		t.fail = "the cluster's nodes cannot be read: " + cluster.Error
 		return
-	case !cluster.Reachable:
+	case !cluster.Reachable && !cluster.None:
 		t.fail = "the cluster's nodes cannot be read, so whether it is a Kubernetes node cannot be told: " + cluster.Error
 		return
 	case t.node && h.Node == nil:
@@ -1456,11 +1458,7 @@ func (f *fleetReboot) printPlan(p *rebootPlan) {
 	for _, t := range p.notSelected {
 		fmt.Fprintf(f.out, "not selected: %s: %s\n", f.ui.hostName(t.host, t.host), t.skip)
 	}
-	if p.cluster.Reachable {
-		fmt.Fprintf(f.out, "cluster: %d nodes\n", p.cluster.Nodes)
-	} else {
-		fmt.Fprintf(f.out, "cluster: not read: %s\n", p.cluster.Error)
-	}
+	printCluster(f.out, p.cluster)
 }
 
 // runGroup runs a group's members one at a time; a failure stops the rest.

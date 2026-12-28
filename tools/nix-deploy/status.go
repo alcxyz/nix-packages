@@ -39,7 +39,9 @@ Columns:
            kubectl get nodes in the inventory's kubernetesContext, or
            the current context without one: cordoned or
            schedulable, and notready when it is not Ready; - when the host
-           is no node or the cluster did not answer within 15 seconds.
+           is no node or the cluster did not answer within 15 seconds. An
+           inventory with neither kubernetesNodes nor kubernetesContext has
+           no cluster, and none is asked.
   runners  active/total Forgejo or Gitea Actions runner service units; - for
            none. A host with nixfleet-runner-status (nix-config's runner
            module) lists its runners and the other units it tracks for
@@ -218,6 +220,8 @@ func (r *runnerStatus) restartNeeded() []runnerUnit {
 }
 
 type clusterStatus struct {
+	// None says that the inventory names no cluster, so none was read.
+	None      bool   `json:"none,omitempty"`
 	Reachable bool   `json:"reachable"`
 	Error     string `json:"error,omitempty"`
 	Nodes     int    `json:"nodes"`
@@ -634,8 +638,12 @@ func (s *statusCheck) kubectl(args ...string) []string {
 }
 
 // readNodes reads every node's cordon and readiness, by canonical host name.
-// A cluster that cannot be read leaves every node unknown.
+// A cluster that cannot be read leaves every node unknown, and an inventory
+// without a cluster has none to read.
 func (s *statusCheck) readNodes() (map[string]nodeStatus, clusterStatus) {
+	if !s.inv.hasCluster() {
+		return nil, clusterStatus{None: true}
+	}
 	stdout, stderr, status := s.run(kubectlTimeout, s.kubectl("get", "nodes", "-o", "json", "--request-timeout=10s")...)
 	switch {
 	case status == 127:
@@ -679,6 +687,17 @@ func (s *statusCheck) readNodes() (map[string]nodeStatus, clusterStatus) {
 		nodes[s.inv.canonical(node.Name)] = node
 	}
 	return nodes, clusterStatus{Reachable: true, Nodes: len(list.Items)}
+}
+
+// printCluster prints the line on the cluster, or nothing without one.
+func printCluster(w io.Writer, cluster clusterStatus) {
+	switch {
+	case cluster.None:
+	case cluster.Reachable:
+		fmt.Fprintf(w, "cluster: %d nodes\n", cluster.Nodes)
+	default:
+		fmt.Fprintf(w, "cluster: not read: %s\n", cluster.Error)
+	}
 }
 
 // printStatus prints a line per host, then notes that explain them, each
@@ -732,11 +751,7 @@ func printStatus(w io.Writer, u *ui, report statusReport) {
 	for _, note := range notes {
 		fmt.Fprintln(w, note)
 	}
-	if report.Cluster.Reachable {
-		fmt.Fprintf(w, "cluster: %d nodes\n", report.Cluster.Nodes)
-	} else {
-		fmt.Fprintf(w, "cluster: not read: %s\n", report.Cluster.Error)
-	}
+	printCluster(w, report.Cluster)
 }
 
 // runnerNotes explains a host's runners: why each one that does not run is

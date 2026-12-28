@@ -1,8 +1,8 @@
 # ADR-0010: Fleet reboots by policy and constraint group
 
 **Status:** Accepted
-**Date:** 2026-10-16, updated 2026-11-05 (ambiguous reboot outcomes and recorded runner recovery)
-**Amended:** 2026-10-16 (core singletons and reboot marks; interactive hosts, this machine and the boot check), 2026-10-17 (every question before the start; only streaming, caught-up replicas take over; room before the drain; a hook around planned reboots), 2026-10-27 (replica spread before the drain), 2026-11-03 (the single-node command replaces the Bash `kreboot`, `koff` and `kon`)
+**Date:** 2026-10-16, updated 2026-12-28 (fleets without a cluster)
+**Amended:** 2026-10-16 (core singletons and reboot marks; interactive hosts, this machine and the boot check), 2026-10-17 (every question before the start; only streaming, caught-up replicas take over; room before the drain; a hook around planned reboots), 2026-10-27 (replica spread before the drain), 2026-11-03 (the single-node command replaces the Bash `kreboot`, `koff` and `kon`), 2026-11-05 (ambiguous reboot outcomes and recorded runner recovery), 2026-12-28 (an inventory without a cluster)
 **History:** [replaced text](archive/0010-fleet-reboot-policies-history.md)
 **Applies to:** `tools/nix-deploy/` (`nixfleet reboot`)
 
@@ -41,6 +41,8 @@ policies its inventory entries give it:
   as a node but the inventory does not is refused, so a missing inventory
   entry cannot turn a node reboot into a plain one. That cross-check needs
   the cluster's node list, so when it cannot be read no host is rebooted.
+  An inventory with neither `kubernetesNodes` nor `kubernetesContext` has no
+  cluster: none is asked, and every host is a plain one.
   Node reboots never overlap, even across groups, since two nodes drained
   at once would each pass gates that did not account for the other.
 - **Serial group member:** before the host goes down, every other member

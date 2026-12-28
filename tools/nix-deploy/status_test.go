@@ -29,7 +29,8 @@ const statusInventory = `{
   "sshHosts": {"node": "node.invalid", "solo": "solo.invalid", "k1": "k1.invalid"},
   "systemSshUsers": {"solo": "operator"},
   "systemRemoteSudoHosts": ["solo"],
-  "systemActivationModes": {}
+  "systemActivationModes": {},
+  "kubernetesNodes": ["k1"]
 }`
 
 // systems renders bootcheck.Script output: the booted system uses kernel k1
@@ -223,6 +224,25 @@ func TestStatusReadsInventoryContext(t *testing.T) {
 	want := []string{"kubectl", "--context=lab", "get", "nodes", "-o", "json", "--request-timeout=10s"}
 	if !slices.ContainsFunc(f.calls, func(call []string) bool { return slices.Equal(call, want) }) {
 		t.Errorf("no %v in %v", want, f.calls)
+	}
+}
+
+// An inventory that names no cluster has none to ask, or to report on.
+func TestStatusAsksNoClusterWithoutOne(t *testing.T) {
+	f := &fakeFleet{}
+	s := newStatusCheck(t, f)
+	s.inv.KubernetesNodes = nil
+	report := s.collect([]string{"k1", "node"})
+	if !report.Cluster.None || report.Cluster.Reachable || report.Hosts[0].Node != nil {
+		t.Errorf("report: %+v", report)
+	}
+	if slices.ContainsFunc(f.calls, func(call []string) bool { return call[0] == "kubectl" }) {
+		t.Errorf("kubectl was asked: %v", f.calls)
+	}
+	var out strings.Builder
+	printStatus(&out, newUI(s.inv.HostColors), report)
+	if strings.Contains(out.String(), "cluster:") {
+		t.Errorf("output: %s", out.String())
 	}
 }
 

@@ -282,6 +282,7 @@ elif name == "kubectl":
     # nixfleet reboot's reads: the hosts in MOCK_NODES are the cluster's
     # nodes, no database primaries run on them, and the first runs a core
     # singleton.
+    args = [arg for arg in args if arg != "--context=lab"]
     if args[:2] == ["get", "nodes"]:
         nodes = [n for n in os.environ.get("MOCK_NODES", "").split(",") if n]
         print(json.dumps({"items": [{"metadata": {"name": n}, "spec": {}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}} for n in nodes]}))
@@ -1443,14 +1444,20 @@ def contract(deploy, shard):
             assert "--include-self needs a terminal" in result.stderr and all(c[0] == "hostname" for c in calls), (result.stderr, calls)
             # Without kubernetesNodes the cluster's node is refused, and without the
             # cluster no host can be told apart from a node.
-            calls, result = invoke("nixfleet", "reboot", "--config", str(config), "edge", "--dry-run", **cluster)
+            context = root / "context.json"
+            context.write_text(json.dumps({**HOST_DATA, "kubernetesContext": "lab"}))
+            calls, result = invoke("nixfleet", "reboot", "--config", str(context), "edge", "--dry-run", **cluster)
             assert "node: fail: the cluster lists it as node node, but kubernetesNodes does not" in result.stdout, result.stdout
-            calls, result = invoke("nixfleet", "reboot", "--config", str(config), "solo", "--dry-run")
+            calls, result = invoke("nixfleet", "reboot", "--config", str(context), "solo", "--dry-run")
             assert "whether it is a Kubernetes node cannot be told: kubectl is not available" in result.stdout, result.stdout
+            # An inventory with neither nodes nor a context has no cluster to ask.
+            calls, result = invoke("nixfleet", "reboot", "--config", str(config), "solo", "--dry-run", **cluster)
+            assert "solo: plain host" in result.stdout and "cluster:" not in result.stdout, result.stdout
+            assert not [c for c in calls if c[0] == "kubectl"], calls
             # status only reads: one boot check per host over SSH. kubectl is not on
             # the search path, so the cluster is reported, not an error.
             report = root / "status.json"
-            calls, result = invoke("nixfleet", "status", "--config", str(config), "edge", "solo", "mac", "--json", str(report), MOCK_STATUS_UNREACHABLE="solo")
+            calls, result = invoke("nixfleet", "status", "--config", str(context), "edge", "solo", "mac", "--json", str(report), MOCK_STATUS_UNREACHABLE="solo")
             rows = [line.split() for line in result.stdout.splitlines()]
             assert rows[0] == ["host", "ssh", "system", "reboot", "node", "runners", "boot"], rows
             assert rows[1] == ["node", "ok", "switched", "yes", "-", "1/1", "-"], rows

@@ -406,3 +406,11 @@ The replaced text read:
 > so it gets `host-finish` only when the reboot does not happen; SIGTERM
 > while its reboot command runs may be the shutdown itself and sends none,
 > while the operator's interrupt leaves it up and finishes its turn.
+
+## Text replaced on 2026-12-28: fleets without a cluster
+
+Every run read a cluster, the current context's when the inventory named
+none, and refused every host without an answer. The text read:
+
+> That cross-check needs the cluster's node list, so when it cannot be read
+> no host is rebooted.

@@ -186,7 +186,7 @@ The package (`.#nixfleet`, also `.#nix-deploy`) installs one program,
 - `nixfleet reboot [--all | <host>...]`: reboots hosts of the fleet, each
   under the policies the inventory gives it ([ADR-0010](docs/adr/0010-fleet-reboot-policies.md)):
   Kubernetes nodes (`kubernetesNodes`, in the cluster of `kubernetesContext`)
-  behind the node gates, serial group
+  behind the node gates (an inventory with neither has no cluster), serial group
   members behind their ready command, runner hosts after their admitted jobs.
   Serial groups and other hosts run as concurrent constraint groups. Nodes
   holding fewer database primaries and core singletons (single-Pod workloads

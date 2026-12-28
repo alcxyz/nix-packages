@@ -9,6 +9,16 @@ with every change to the tool and add an entry here:
 - minor: a new option or a change in what a run does;
 - patch: a fix that keeps the intended behaviour.
 
+## 0.38.0 (2026-12-28)
+
+An inventory with neither `kubernetesNodes` nor `kubernetesContext` has no
+Kubernetes cluster. `nixfleet status` and `nixfleet reboot` then ask none, and
+`reboot` treats every host as a plain one. Until now both asked the current
+kubeconfig context, `status` waited up to 15 seconds for it, and `reboot`
+refused every host when no cluster answered. In the `--json` reports the
+`cluster` object then has `"none": true`. An inventory that names nodes or a
+context behaves as before.
+
 ## 0.37.0 (2026-11-16)
 
 The heavy build profile runs fewer builds with more cores each: max-jobs 4

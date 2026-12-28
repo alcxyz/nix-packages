@@ -1096,6 +1096,30 @@ func TestRebootPlanFailures(t *testing.T) {
 	}
 }
 
+// Without a cluster in the inventory, every host is a plain one and an
+// unreachable cluster stops nothing. A context alone still names a cluster.
+func TestRebootWithoutCluster(t *testing.T) {
+	f := newRebootFake(t)
+	f.cluster = false
+	f.inv.KubernetesNodes = nil
+	if status := f.run("dns-a", "host-b", "--yes"); status != 0 {
+		t.Errorf("status %d: %s", status, f.errOut.String())
+	}
+	f.expectOutcomes(map[string]string{"dns-a": "rebooted", "host-b": "rebooted"})
+	if strings.Contains(f.out.String(), "cluster:") {
+		t.Errorf("output: %s", f.out.String())
+	}
+
+	f = newRebootFake(t)
+	f.cluster = false
+	f.inv.KubernetesNodes = nil
+	f.inv.KubernetesContext = "lab"
+	if status := f.run("host-b", "--yes"); status != 1 {
+		t.Errorf("status %d", status)
+	}
+	f.expectOutcomes(map[string]string{"host-b": "failed"})
+}
+
 // Groups run concurrently: a failure stops its own group only, members of a
 // serial group never overlap, and node reboots take turns across groups.
 func TestRebootGroupsRunConcurrently(t *testing.T) {
