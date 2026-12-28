@@ -43,7 +43,6 @@ Internal tools built from source, tracked in this repo.
 | [forgejo-deploy-key](tools/forgejo-deploy-key/README.md) | Creates a write deploy key for one Forgejo repository and stores its private half straight into a new SOPS file | all |
 | gh-app | Routes gh and Git through a GitHub App's installation token for the App's installed repositories, registers new Apps from a manifest (`gh-app register`) and runs a command with a read-only token (`gh-app read-only`) | all |
 | gh-app-gh | A `gh` that runs through gh-app, and is plain gh until the App is configured; used by t3code | all |
-| k8s-node-reboot | `kreboot`, `koff` and `kon`: nixfleet's guarded Kubernetes node reboot, power off and power on (`k8s-node-power reboot\|off\|on`), and the node network audit helper | all |
 | nix-gc-maintenance | Guarded Nix profile retention and garbage collection | all |
 | revkit | Agent reviews of whole repositories with sandboxed reviewers of both AI clients | all |
 | zfs-auto-unlock | Automatic ZFS dataset unlocking | all |
@@ -185,38 +184,25 @@ The package (`.#nixfleet`, also `.#nix-deploy`) installs one program,
   again.
 - `nixfleet reboot [--all | <host>...]`: reboots hosts of the fleet, each
   under the policies the inventory gives it ([ADR-0010](docs/adr/0010-fleet-reboot-policies.md)):
-  Kubernetes nodes (`kubernetesNodes`, in the cluster of `kubernetesContext`)
-  behind the node gates (an inventory with neither has no cluster), serial group
-  members behind their ready command, runner hosts after their admitted jobs.
-  Serial groups and other hosts run as concurrent constraint groups. Nodes
-  holding fewer database primaries and core singletons (single-Pod workloads
-  of `kubernetesCorePriorityClass`) reboot first, and nodes waiting for their
-  turn carry a `PreferNoSchedule` taint so evicted Pods prefer nodes that
-  already rebooted. Interactive hosts run a guard first and are asked about
+  serial group members behind their ready command, runner hosts after their
+  admitted jobs. Serial groups and other hosts run as concurrent constraint
+  groups. Interactive hosts run a guard first and are asked about
   before the start or skipped when busy; this machine reboots last, only with
   `--include-self` on a terminal; every question comes before anything
   starts. With `bootCheck` each host's own check after the boot must pass. It prints
   the plan first; `--dry-run` stops there, and a run needs a confirmation on a
   terminal or `--yes`. With `--needed`, hosts whose booted kernel, initrd,
   kernel modules and kernel parameters match their current and next-boot
-  system are skipped (unless the node is cordoned); when that cannot be told,
-  they reboot.
-- `nixfleet off|on <host>` and `k8s-node-power reboot|off|on <host>`: one
-  node's reboot, power off or power on behind every gate; `kreboot`, `koff`
-  and `kon` (package `k8s-node-reboot`) are the same commands.
-  `k8s-node-power reboot --needed <host>` skips a reboot the host does not
-  need, as above, and `on --check-only` checks a returned node's power-on
-  gates once.
+  system are skipped; when that cannot be told, they
+  reboot.
 - `nixfleet status [--all | <host>...] [--json FILE]`: reads, without changing
-  anything, each host's booted and current system, whether it needs a reboot,
-  its Kubernetes cordon state and its Forgejo or Gitea runner units, and prints
-  them as a table. Unreachable hosts and an unreachable cluster are reported,
-  not errors. `--json` writes a `version`, a `cluster` object
-  (`reachable`, `error`, `nodes`) and one entry per host with `host`,
+  anything, each host's booted and current system, whether it needs a reboot
+  and its Forgejo or Gitea runner units, and prints them as a table.
+  Unreachable hosts are reported, not errors. `--json` writes a `version` and
+  one entry per host with `host`,
   `reachable`, `error`, `os`, `bootedSystem`, `currentSystem`,
   `nextBootSystem`, `rebootNeeded` (`true`, `false` or `null` when it cannot be
-  told), `rebootReason`, `rebootDiffers`, `node` (`name`, `cordoned`, `ready`,
-  or `null`) and `runners` (`active`, `total`, `units`, or `null`).
+  told), `rebootReason`, `rebootDiffers` and `runners` (`active`, `total`, `units`, or `null`).
 - `nixfleet triage [<run>]`: writes `context.md` into a recorded run's
   directory, by default the newest failed run, and prints its path. It lists
   the run's facts, each failed target with the step that failed and its logs,

@@ -35,13 +35,6 @@ Columns:
   reboot   yes when the kernel, initrd, kernel modules or kernel parameters
            differ between the booted system and the current or next-boot
            system, no when none does, unknown when one cannot be compared.
-  node     the Kubernetes node of the host's name or alias, from one
-           kubectl get nodes in the inventory's kubernetesContext, or
-           the current context without one: cordoned or
-           schedulable, and notready when it is not Ready; - when the host
-           is no node or the cluster did not answer within 15 seconds. An
-           inventory with neither kubernetesNodes nor kubernetesContext has
-           no cluster, and none is asked.
   runners  active/total Forgejo or Gitea Actions runner service units; - for
            none. A host with nixfleet-runner-status (nix-config's runner
            module) lists its runners and the other units it tracks for
@@ -58,7 +51,7 @@ why (with nixfleet-runner-status), the units that run an older definition
 than the deployed one and need a restart (nixfleet runners restart), and a
 runner restart that is under way, busy or failed. --json FILE writes the
 same per host. The exit status is 0
-however the hosts and the cluster answer; it is 2 for invalid arguments and 1
+however the hosts answer; it is 2 for invalid arguments and 1
 when the inventory, this machine's name or the JSON report fails.
 `
 
@@ -67,7 +60,6 @@ when the inventory, this machine's name or the JSON report fails.
 const (
 	statusJobs        = 8
 	statusReadTimeout = 30 * time.Second
-	kubectlTimeout    = 15 * time.Second
 )
 
 // runnerStatusCommand is the host's runner report (nix-config's runner
@@ -123,7 +115,6 @@ type hostStatus struct {
 	RebootNeeded  *bool         `json:"rebootNeeded"`
 	RebootReason  string        `json:"rebootReason"`
 	RebootDiffers []string      `json:"rebootDiffers"`
-	Node          *nodeStatus   `json:"node"`
 	Runners       *runnerStatus `json:"runners"`
 	// BootCheck is null without the inventory's bootCheck or on a host
 	// without the check.
@@ -138,12 +129,6 @@ type bootCheckStatus struct {
 	// pending.
 	Time    int64    `json:"time"`
 	Reasons []string `json:"reasons"`
-}
-
-type nodeStatus struct {
-	Name     string `json:"name"`
-	Cordoned bool   `json:"cordoned"`
-	Ready    bool   `json:"ready"`
 }
 
 type runnerStatus struct {
@@ -219,21 +204,12 @@ func (r *runnerStatus) restartNeeded() []runnerUnit {
 	return units
 }
 
-type clusterStatus struct {
-	// None says that the inventory names no cluster, so none was read.
-	None      bool   `json:"none,omitempty"`
-	Reachable bool   `json:"reachable"`
-	Error     string `json:"error,omitempty"`
-	Nodes     int    `json:"nodes"`
-}
-
 type statusReport struct {
-	Version string        `json:"version"`
-	Cluster clusterStatus `json:"cluster"`
-	Hosts   []hostStatus  `json:"hosts"`
+	Version string       `json:"version"`
+	Hosts   []hostStatus `json:"hosts"`
 }
 
-// statusCheck reads the state of hosts and of the cluster.
+// statusCheck reads the state of hosts.
 type statusCheck struct {
 	inv            *inventory
 	self           string
@@ -243,8 +219,7 @@ type statusCheck struct {
 	ui *ui
 	// run runs a command without input and returns its standard output,
 	// standard error and exit status; tests replace it.
-	run        func(timeout time.Duration, argv ...string) (string, string, int)
-	cleanupRun func(timeout time.Duration, argv ...string) (string, string, int)
+	run func(timeout time.Duration, argv ...string) (string, string, int)
 }
 
 func runCommand(timeout time.Duration, argv ...string) (string, string, int) {
@@ -384,36 +359,16 @@ func openStatusCheck(configFile string) (*statusCheck, int, error) {
 	return makeStatusCheck(inv, inv.canonical(strings.TrimSpace(hostname)), sshOptions, envOr("DEPLOY_SSH_CHECK_TIMEOUT", "5")), 0, nil
 }
 
-// Both inspection and reboot use the same bounded cleanup runner, so an
-// interrupted reboot can remove its scheduling marks after admission stops.
 func makeStatusCheck(inv *inventory, self, sshOptions, connectTimeout string) *statusCheck {
 	return &statusCheck{
 		inv: inv, self: self, sshArgs: strings.Fields(sshOptions), connectTimeout: connectTimeout,
 		ui: newUI(inv.HostColors), run: runCommand,
-		cleanupRun: func(timeout time.Duration, argv ...string) (string, string, int) {
-			return runCommandContext(context.Background(), timeout, argv...)
-		},
 	}
 }
 
-// collect reads the hosts while one kubectl call reads the cluster's nodes.
+// collect reads the hosts into a report.
 func (s *statusCheck) collect(hosts []string) statusReport {
-	report := statusReport{Version: version}
-	var nodes map[string]nodeStatus
-	var wait sync.WaitGroup
-	wait.Add(1)
-	go func() {
-		defer wait.Done()
-		nodes, report.Cluster = s.readNodes()
-	}()
-	report.Hosts = s.readHosts(hosts)
-	wait.Wait()
-	for i := range report.Hosts {
-		if node, ok := nodes[report.Hosts[i].Host]; ok {
-			report.Hosts[i].Node = &node
-		}
-	}
-	return report
+	return statusReport{Version: version, Hosts: s.readHosts(hosts)}
 }
 
 // readHosts reads the hosts, at most statusJobs at a time, in order.
@@ -628,86 +583,14 @@ func parseRunnerReport(output string) *runnerStatus {
 	return r
 }
 
-// kubectl is the command line of a kubectl read in the inventory's context.
-func (s *statusCheck) kubectl(args ...string) []string {
-	argv := []string{"kubectl"}
-	if s.inv.KubernetesContext != "" {
-		argv = append(argv, "--context="+s.inv.KubernetesContext)
-	}
-	return append(argv, args...)
-}
-
-// readNodes reads every node's cordon and readiness, by canonical host name.
-// A cluster that cannot be read leaves every node unknown, and an inventory
-// without a cluster has none to read.
-func (s *statusCheck) readNodes() (map[string]nodeStatus, clusterStatus) {
-	if !s.inv.hasCluster() {
-		return nil, clusterStatus{None: true}
-	}
-	stdout, stderr, status := s.run(kubectlTimeout, s.kubectl("get", "nodes", "-o", "json", "--request-timeout=10s")...)
-	switch {
-	case status == 127:
-		return nil, clusterStatus{Error: "kubectl is not available"}
-	case status == exitTimedOut:
-		return nil, clusterStatus{Error: fmt.Sprintf("kubectl did not answer within %s", kubectlTimeout)}
-	case status != 0:
-		message := oneLine(lastLine(stderr))
-		if message == "" {
-			message = fmt.Sprintf("kubectl exited with status %d", status)
-		}
-		return nil, clusterStatus{Error: message}
-	}
-	var list struct {
-		Items []struct {
-			Metadata struct {
-				Name string `json:"name"`
-			} `json:"metadata"`
-			Spec struct {
-				Unschedulable bool `json:"unschedulable"`
-			} `json:"spec"`
-			Status struct {
-				Conditions []struct {
-					Type   string `json:"type"`
-					Status string `json:"status"`
-				} `json:"conditions"`
-			} `json:"status"`
-		} `json:"items"`
-	}
-	if err := json.Unmarshal([]byte(stdout), &list); err != nil {
-		return nil, clusterStatus{Error: "kubectl output does not decode: " + err.Error()}
-	}
-	nodes := map[string]nodeStatus{}
-	for _, item := range list.Items {
-		node := nodeStatus{Name: item.Metadata.Name, Cordoned: item.Spec.Unschedulable}
-		for _, condition := range item.Status.Conditions {
-			if condition.Type == "Ready" {
-				node.Ready = condition.Status == "True"
-			}
-		}
-		nodes[s.inv.canonical(node.Name)] = node
-	}
-	return nodes, clusterStatus{Reachable: true, Nodes: len(list.Items)}
-}
-
-// printCluster prints the line on the cluster, or nothing without one.
-func printCluster(w io.Writer, cluster clusterStatus) {
-	switch {
-	case cluster.None:
-	case cluster.Reachable:
-		fmt.Fprintf(w, "cluster: %d nodes\n", cluster.Nodes)
-	default:
-		fmt.Fprintf(w, "cluster: not read: %s\n", cluster.Error)
-	}
-}
-
 // printStatus prints a line per host, then notes that explain them, each
 // labeled [host] in the host's color.
 func printStatus(w io.Writer, u *ui, report statusReport) {
-	format := "%s %-12s %-16s %-8s %-21s %-8s %s\n"
-	fmt.Fprintf(w, format, fmt.Sprintf("%-12s", "host"), "ssh", "system", "reboot", "node", "runners", "boot")
+	format := "%s %-12s %-16s %-8s %-8s %s\n"
+	fmt.Fprintf(w, format, fmt.Sprintf("%-12s", "host"), "ssh", "system", "reboot", "runners", "boot")
 	var notes []string
 	for _, h := range report.Hosts {
-		ssh, system, reboot, node, runners, boot := "unreachable", "-", "-", "-", "-", "-"
+		ssh, system, reboot, runners, boot := "unreachable", "-", "-", "-", "-"
 		if h.Reachable {
 			ssh = "ok"
 			system = systemState(h)
@@ -727,15 +610,6 @@ func printStatus(w io.Writer, u *ui, report statusReport) {
 		if !h.Reachable {
 			notes = append(notes, u.host(h.Host)+" unreachable: "+h.Error)
 		}
-		if h.Node != nil {
-			node = "schedulable"
-			if h.Node.Cordoned {
-				node = "cordoned"
-			}
-			if !h.Node.Ready {
-				node += ",notready"
-			}
-		}
 		if h.Runners != nil {
 			runners = fmt.Sprintf("%d/%d", h.Runners.Active, h.Runners.Total)
 			notes = append(notes, runnerNotes(u, h.Host, h.Runners)...)
@@ -746,12 +620,11 @@ func printStatus(w io.Writer, u *ui, report statusReport) {
 				notes = append(notes, u.host(h.Host)+" boot check failed: "+strings.Join(h.BootCheck.Reasons, "; "))
 			}
 		}
-		fmt.Fprintf(w, format, u.hostColumn(h.Host, 12), ssh, system, reboot, node, runners, boot)
+		fmt.Fprintf(w, format, u.hostColumn(h.Host, 12), ssh, system, reboot, runners, boot)
 	}
 	for _, note := range notes {
 		fmt.Fprintln(w, note)
 	}
-	printCluster(w, report.Cluster)
 }
 
 // runnerNotes explains a host's runners: why each one that does not run is

@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"nix-deploy/bootcheck"
-	"nix-deploy/k8snode"
+	"nix-deploy/internal/runcmd"
 )
 
 // Execute the real host scripts against a synthetic system manager and tmpfs
@@ -312,9 +312,9 @@ func TestRebootUnknownOutcomePublishesRecoverySet(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	h := fleet.newHostReboot(ctx, nil, &rebootTarget{host: "host-a", runners: []string{"forgejo-runner-a.service", "forgejo-runner-b.service"}})
-	h.runner.Fake = func(c k8snode.Command) k8snode.Result {
+	h.runner.Fake = func(c runcmd.Command) runcmd.Result {
 		out, status := f.script(c.Argv[len(c.Argv)-1])
-		return k8snode.Result{Stdout: out, Status: status}
+		return runcmd.Result{Stdout: out, Status: status}
 	}
 	if err := h.stopRunners(); err != nil {
 		t.Fatal(err)

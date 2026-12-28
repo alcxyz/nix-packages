@@ -1,4 +1,4 @@
-package k8snode
+package runcmd
 
 import (
 	"context"

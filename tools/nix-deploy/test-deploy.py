@@ -278,21 +278,6 @@ elif name == "ready-check":
     if late_failure or listed("MOCK_READY_FAIL", args[0]) or (switched and listed("MOCK_READY_FAIL_AFTER_SWITCH", args[0])):
         print("fixture node not ready", file=sys.stderr)
         sys.exit(1)
-elif name == "kubectl":
-    # nixfleet reboot's reads: the hosts in MOCK_NODES are the cluster's
-    # nodes, no database primaries run on them, and the first runs a core
-    # singleton.
-    args = [arg for arg in args if arg != "--context=lab"]
-    if args[:2] == ["get", "nodes"]:
-        nodes = [n for n in os.environ.get("MOCK_NODES", "").split(",") if n]
-        print(json.dumps({"items": [{"metadata": {"name": n}, "spec": {}, "status": {"conditions": [{"type": "Ready", "status": "True"}]}} for n in nodes]}))
-    elif args == ["get", "pods", "-A", "-o", "json", "--request-timeout=10s"]:
-        nodes = [n for n in os.environ.get("MOCK_NODES", "").split(",") if n]
-        print(json.dumps({"items": [{
-            "metadata": {"namespace": "platform", "name": "forge-0", "ownerReferences": [{"kind": "StatefulSet", "name": "forge", "controller": True}]},
-            "spec": {"nodeName": n, "priorityClassName": "core"}, "status": {"phase": "Running"}} for n in nodes[:1]]}))
-    else:
-        sys.exit(1)
 elif name == "nixos-rebuild":
     if args == ["--no-reexec", "--store-path", "/nonexistent"]:
         # deploy's capability probe: a frontend that knows both options only
@@ -1319,29 +1304,20 @@ def contract(deploy, shard):
                 {"serialGroups": [{"hosts": []}]},
                 {"serialGroups": [{"hosts": ["node"], "command": "true"}]},
                 {"serialGroups": {"hosts": ["node"]}},
-                {"kubernetesNodes": ["missing"]},
-                {"kubernetesNodes": ["node", "node"]},
-                {"kubernetesNodes": "node"},
-                {"kubernetesNodes": None},
-                {"kubernetesContext": ""},
-                {"kubernetesContext": "-x"},
-                {"kubernetesContext": None},
-                {"kubernetesCorePriorityClass": ""},
-                {"kubernetesCorePriorityClass": "Core"},
-                {"kubernetesCorePriorityClass": None},
                 {"interactiveHosts": ["node"]},
                 {"interactiveHosts": ["missing"], "rebootGuardCommand": "guard"},
                 {"rebootGuardCommand": ""},
                 {"bootCheck": "yes"},
             ]:
                 reject_inventory({**SERIAL_DATA, **invalid}, "does not satisfy schemaVersion 1")
+            for field in [{"kubernetesNodes": ["node"]}, {"kubernetesContext": "lab"}, {"kubernetesCorePriorityClass": "core"}]:
+                reject_inventory({**SERIAL_DATA, **field}, f"the inventory has {next(iter(field))}, but nixfleet no longer handles Kubernetes nodes")
 
-            # One program under four names (#548): deploy and k8s-node-power keep
-            # their command lines, runners is nixfleet runners, and nixfleet names a
-            # subcommand.
+            # One program under three names (#548): deploy keeps its command line,
+            # runners is nixfleet runners, and nixfleet names a subcommand.
             names = root / "names"
             names.mkdir()
-            for name in ["nixfleet", "deploy", "k8s-node-power", "runners"]:
+            for name in ["nixfleet", "deploy", "runners"]:
                 (names / name).symlink_to(deploy.resolve())
 
             def invoke(name, *args, status=0, **settings):
@@ -1360,34 +1336,24 @@ def contract(deploy, shard):
             for name, args, expected in [
                 ("nixfleet", ["--version"], "nixfleet"),
                 ("deploy", ["--version"], "deploy"),
-                ("k8s-node-power", ["--version"], "k8s-node-power"),
                 ("nixfleet", ["deploy", "--version"], "deploy"),
             ]:
                 _, result = invoke(name, *args)
                 assert result.stdout == f"{expected} {version}\n", (name, args, result.stdout)
             _, result = invoke("nixfleet", "--help")
-            for usage in ["nixfleet deploy", "nixfleet reboot [OPTIONS] [--all | <host>...]", "nixfleet off|on", "nixfleet status", "Subcommands:"]:
+            for usage in ["nixfleet deploy", "nixfleet reboot [OPTIONS] [--all | <host>...]", "nixfleet status", "Subcommands:"]:
                 assert usage in result.stdout, result.stdout
             _, result = invoke("nixfleet", status=2)
             assert result.stdout == "" and "Subcommands:" in result.stderr
             _, result = invoke("nixfleet", "bogus", status=2)
             assert "nixfleet: unknown subcommand 'bogus'" in result.stderr
+            _, result = invoke("nixfleet", "off", "node", status=2)
+            assert "nixfleet: unknown subcommand 'off'" in result.stderr
             # deploy as a subcommand is the deploy command line.
             calls, result = invoke("nixfleet", "deploy", "--config", str(config), "--help", status=1)
             assert "Usage: deploy" in result.stdout and "Known hosts: xyz node solo mac" in result.stdout and not actions(calls)
             calls, result = invoke("nixfleet", "deploy", "--config", str(config), "--no-preflight", "--dry-run", "--nixos", "node")
             assert "[system] [node] changed:" in result.stdout and not activations(calls)
-            # off and on are k8s-node-power's, named for the command typed; reboot is
-            # the fleet reboot (ADR-0010), and k8s-node-power reboot stays one node.
-            _, result = invoke("nixfleet", "off", "--help")
-            assert result.stdout.startswith("Usage: nixfleet off [options] <host>\n       nixfleet on [options] <host>\n"), result.stdout
-            assert "see nixfleet reboot --help" in result.stdout
-            assert "inventory's kubernetesContext (NIX_DEPLOY_CONFIG),\n                           else the current context." in result.stdout, result.stdout
-            _, result = invoke("k8s-node-power", "reboot", "--help")
-            assert result.stdout.startswith("Usage: k8s-node-power reboot [options] <host>")
-            assert "Defaults to the\n                           current context." in result.stdout and "kubernetesContext" not in result.stdout
-            _, result = invoke("k8s-node-power", "off", "--version")
-            assert result.stdout == f"k8s-node-power {version}\n", result.stdout
             _, result = invoke("runners", "--help")
             assert result.stdout.startswith("Usage: runners [status] [--config FILE]") and "nixfleet's runners subcommand and the runners command are the same." in result.stdout, result.stdout
             _, result = invoke("nixfleet", "runners", "resume", "--help")
@@ -1398,77 +1364,43 @@ def contract(deploy, shard):
             assert "runner resume complete" in result.stdout and not any("systemctl start" in c[-1] for c in calls)
             _, result = invoke("runners", "restart", "--bogus", status=2)
             assert result.stderr.startswith("runners: unknown option '--bogus'"), result.stderr
-            # nixfleet off and on take the inventory's context and stop when it
-            # cannot be read, rather than use the current context.
-            calls, result = invoke("nixfleet", "off", "node", status=1, NIX_DEPLOY_CONFIG=str(root / "missing.json"))
-            assert "missing.json" in result.stderr and calls == [], result.stderr
-            calls, result = invoke("nixfleet", "off", "--needed", "node", status=1)
-            assert "--needed applies only to reboot" in result.stderr and calls == []
-            calls, result = invoke("k8s-node-power", "reboot", "--needed", "node", status=1)
-            assert "missing required command: kubectl" in result.stderr and calls == []
-
-            # nixfleet reboot only reads before a confirmation. kubectl is mocked
-            # from its own directory, so the status cases below still lack it.
+            # nixfleet reboot only reads before a confirmation.
             def reboots(calls):
                 return [c for c in calls if c[0] == "ssh" and re.search(r"systemctl (stop|start|reboot)", c[-1])]
 
             _, result = invoke("nixfleet", "reboot", "--help")
-            assert result.stdout.startswith("Usage: nixfleet reboot [--config FILE] [--all | <host>...]") and "kubernetesNodes" in result.stdout
+            assert result.stdout.startswith("Usage: nixfleet reboot [--config FILE] [--all | <host>...]")
             for args, message in [
                 ([], "no host given; name hosts or pass --all"),
-                (["--resume-maintenance", "node", "solo"], "--resume-maintenance needs exactly one host"),
-                (["--node", "edge", "node"], "--node comes from the inventory"),
+                (["--skip-drain", "node"], "unknown option: --skip-drain"),
                 (["nope"], "unknown host 'nope'"),
             ]:
                 calls, result = invoke("nixfleet", "reboot", "--config", str(config), *args, status=2)
                 assert message in result.stderr and not reboots(calls), (args, result.stderr)
-            kube = root / "kube"
-            kube.mkdir()
-            (kube / "kubectl").write_text("#!" + sys.executable + " -S\n" + MOCK)
-            (kube / "kubectl").chmod(0o755)
-            fleet = root / "fleet.json"
-            fleet.write_text(json.dumps({**HOST_DATA, "kubernetesNodes": ["node"], "kubernetesCorePriorityClass": "core"}))
-            cluster = {"PATH": f"{kube}:{commands}", "MOCK_NODES": "node"}
-            calls, result = invoke("nixfleet", "reboot", "--config", str(fleet), "--all", "--dry-run", **cluster)
-            assert "group node:\n  1. node: Kubernetes node with 0 database primaries and core singletons platform/forge, runners forgejo-actions-runner.service\n" in result.stdout, result.stdout
+            calls, result = invoke("nixfleet", "reboot", "--config", str(config), "--all", "--dry-run")
+            assert "group node:\n  1. node: plain host, runners forgejo-actions-runner.service\n" in result.stdout, result.stdout
             assert "group solo:\n  1. solo: plain host, runners forgejo-actions-runner.service\n" in result.stdout, result.stdout
             assert "not selected: xyz: the operator host and this machine" in result.stdout and "dry run: nothing was changed" in result.stdout
-            assert not reboots(calls) and all(c[0] in {"hostname", "ssh", "kubectl"} for c in calls), calls
-            assert ["kubectl", "get", "pods", "-A", "-o", "json", "--request-timeout=10s"] in calls
-            assert not [c for c in calls if c[:2] == ["kubectl", "taint"]], calls
-            calls, result = invoke("nixfleet", "reboot", "--config", str(fleet), "solo", status=2, **cluster)
+            assert not reboots(calls) and all(c[0] in {"hostname", "ssh"} for c in calls), calls
+            calls, result = invoke("nixfleet", "reboot", "--config", str(config), "solo", status=2)
             assert "pass --yes" in result.stderr and not reboots(calls), (result.stdout, result.stderr, calls)
             # This machine reboots only from a terminal: the flag without one is
             # refused before anything is read.
-            calls, result = invoke("nixfleet", "reboot", "--config", str(fleet), "--all", "--include-self", "--yes", status=2, **cluster)
+            calls, result = invoke("nixfleet", "reboot", "--config", str(config), "--all", "--include-self", "--yes", status=2)
             assert "--include-self needs a terminal" in result.stderr and all(c[0] == "hostname" for c in calls), (result.stderr, calls)
-            # Without kubernetesNodes the cluster's node is refused, and without the
-            # cluster no host can be told apart from a node.
-            context = root / "context.json"
-            context.write_text(json.dumps({**HOST_DATA, "kubernetesContext": "lab"}))
-            calls, result = invoke("nixfleet", "reboot", "--config", str(context), "edge", "--dry-run", **cluster)
-            assert "node: fail: the cluster lists it as node node, but kubernetesNodes does not" in result.stdout, result.stdout
-            calls, result = invoke("nixfleet", "reboot", "--config", str(context), "solo", "--dry-run")
-            assert "whether it is a Kubernetes node cannot be told: kubectl is not available" in result.stdout, result.stdout
-            # An inventory with neither nodes nor a context has no cluster to ask.
-            calls, result = invoke("nixfleet", "reboot", "--config", str(config), "solo", "--dry-run", **cluster)
-            assert "solo: plain host" in result.stdout and "cluster:" not in result.stdout, result.stdout
-            assert not [c for c in calls if c[0] == "kubectl"], calls
-            # status only reads: one boot check per host over SSH. kubectl is not on
-            # the search path, so the cluster is reported, not an error.
+            # status only reads: one boot check per host over SSH.
             report = root / "status.json"
-            calls, result = invoke("nixfleet", "status", "--config", str(context), "edge", "solo", "mac", "--json", str(report), MOCK_STATUS_UNREACHABLE="solo")
+            calls, result = invoke("nixfleet", "status", "--config", str(config), "edge", "solo", "mac", "--json", str(report), MOCK_STATUS_UNREACHABLE="solo")
             rows = [line.split() for line in result.stdout.splitlines()]
-            assert rows[0] == ["host", "ssh", "system", "reboot", "node", "runners", "boot"], rows
-            assert rows[1] == ["node", "ok", "switched", "yes", "-", "1/1", "-"], rows
-            assert rows[2] == ["solo", "unreachable", "-", "-", "-", "-", "-"], rows
-            assert rows[3] == ["mac", "ok", "darwin", "-", "-", "-", "-"], rows
+            assert rows[0] == ["host", "ssh", "system", "reboot", "runners", "boot"], rows
+            assert rows[1] == ["node", "ok", "switched", "yes", "1/1", "-"], rows
+            assert rows[2] == ["solo", "unreachable", "-", "-", "-", "-"], rows
+            assert rows[3] == ["mac", "ok", "darwin", "-", "-", "-"], rows
             assert "[node] reboot needed: kernel differs" in result.stdout and "[solo] unreachable: fixture endpoint unavailable" in result.stdout
-            assert "cluster: not read: kubectl is not available" in result.stdout
             assert sorted(c[-2] for c in calls if c[0] == "ssh") == ["operator@solo.invalid", "root@mac", "root@node.invalid"]
             assert all(c[0] in {"hostname", "ssh"} for c in calls) and all("BatchMode=yes" in c for c in calls if c[0] == "ssh"), calls
             data = json.loads(report.read_text())
-            assert data["version"] == version and data["cluster"] == {"reachable": False, "error": "kubectl is not available", "nodes": 0}
+            assert data["version"] == version and "cluster" not in data
             assert [(h["host"], h["reachable"], h["rebootNeeded"]) for h in data["hosts"]] == [("node", True, True), ("solo", False, None), ("mac", True, None)]
             assert data["hosts"][0]["rebootDiffers"] == ["kernel"] and data["hosts"][0]["runners"]["active"] == 1
             _, result = invoke("nixfleet", "status", "--config", str(config), "--all", "node", status=2)

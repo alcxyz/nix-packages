@@ -1,4 +1,4 @@
-**History of** [ADR-0006](../0006-runtime-configured-nix-deploy.md): text replaced on 2026-10-31.
+**History of** [ADR-0006](../0006-runtime-configured-nix-deploy.md): text replaced on 2026-10-31 and 2026-12-28.
 
 # ADR-0006: Runtime-configured nix-deploy
 
@@ -12,3 +12,9 @@ The `triage` row of the inventory table, before deploy read its
 ## Row replaced on 2026-12-28: fleets without a cluster
 
 > | `kubernetesContext` | string, optional | kubeconfig context of the cluster of `kubernetesNodes`, used for every cluster read and node step of `nixfleet status`, `reboot`, `off` and `on`; default empty (the current context) |
+
+## Rows replaced on 2026-12-28: the Kubernetes node policy
+
+> | `kubernetesNodes` | unique string array, optional | Known hosts that are Kubernetes nodes, each node named like its host; `nixfleet reboot` reboots them behind the node gates and refuses a cluster node missing here (ADR-0010); default `[]` |
+> | `kubernetesContext` | string, optional | kubeconfig context of the cluster of `kubernetesNodes`, used for every cluster read and node step of `nixfleet status`, `reboot`, `off` and `on`; default empty (the current context, or no cluster at all when `kubernetesNodes` is empty too) |
+> | `kubernetesCorePriorityClass` | string, optional | PriorityClass of the cluster's core services; `nixfleet reboot` reboots nodes holding fewer of its single-Pod workloads first (ADR-0010); a lowercase DNS subdomain; default empty (none count) |

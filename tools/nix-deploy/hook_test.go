@@ -50,17 +50,17 @@ func TestRebootHookEvents(t *testing.T) {
 	if events[len(events)-1] != "run-finish failed=false" {
 		t.Errorf("last event %q", events[len(events)-1])
 	}
-	for _, want := range []string{"host-start server-a node", "host-finish server-a rebooted", "host-start server-b node",
+	for _, want := range []string{"host-start server-a host", "host-finish server-a rebooted", "host-start server-b host",
 		"host-finish server-b rebooted", "host-start host-a host", "host-finish host-a rebooted"} {
 		if !slices.Contains(events, want) {
 			t.Errorf("no %q in %v", want, events)
 		}
 	}
-	// The nodes take turns: a node finishes before the next starts.
-	a, b := slices.Index(events, "host-finish server-a rebooted"), slices.Index(events, "host-start server-b node")
-	c, d := slices.Index(events, "host-finish server-b rebooted"), slices.Index(events, "host-start server-a node")
+	// A serial group takes turns: a member finishes before the next starts.
+	a, b := slices.Index(events, "host-finish server-a rebooted"), slices.Index(events, "host-start server-b host")
+	c, d := slices.Index(events, "host-finish server-b rebooted"), slices.Index(events, "host-start server-a host")
 	if !(a < b || c < d) {
-		t.Errorf("node events overlap: %v", events)
+		t.Errorf("serial events overlap: %v", events)
 	}
 	for _, call := range f.hooks {
 		if strings.Contains(call, "HOST=server-a") && !strings.Contains(call, "NIXFLEET_GROUP=serial-1") {

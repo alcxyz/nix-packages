@@ -6,7 +6,6 @@
   darwin,
   git,
   hostname,
-  kubectl-cnpg,
   lib,
   makeWrapper,
   openssh,
@@ -29,7 +28,7 @@ in
 buildGoModule (finalAttrs: {
   pname = "nixfleet";
   # Bump with every change to the tool and record it in CHANGELOG.md.
-  version = "0.38.0";
+  version = "0.39.0";
 
   src = ./.;
 
@@ -60,56 +59,41 @@ buildGoModule (finalAttrs: {
   # the inherited PATH, but the build PATH has no /bin.
   ++ lib.optionals stdenv.hostPlatform.isDarwin [ darwin.ps ];
 
-  # One program answers to nixfleet, deploy, k8s-node-power and runners, by
-  # the name it is invoked as. The black-box contract mocks deployment commands, so it
+  # One program answers to nixfleet, deploy and runners, by the name it is
+  # invoked as. The black-box contract mocks deployment commands, so it
   # runs against the unwrapped binary, under those names, before the runtime
   # PATH is added (ADR-0006).
   postCheck = ''
     names=$(mktemp -d)
-    for name in nixfleet deploy k8s-node-power runners; do
+    for name in nixfleet deploy runners; do
       ln -s "$GOPATH/bin/nix-deploy" "$names/$name"
     done
     python3 ${./test-deploy.py} "$names/deploy"
     [ "$("$names/deploy" --version)" = "deploy ${finalAttrs.version}" ]
-    [ "$("$names/k8s-node-power" --version)" = "k8s-node-power ${finalAttrs.version}" ]
     [ "$("$names/nixfleet" --version)" = "nixfleet ${finalAttrs.version}" ]
   '';
 
   # Each name is a wrapper that sets argv[0], so the program knows which
-  # command it is wherever a consumer links or wraps it. deploy gets its
-  # runtime commands. k8s-node-power and nixfleet, which serves both, also
-  # get the network audit helper, which they ship to every node over SSH,
-  # and kubectl-cnpg; kubectl comes from the operator's environment. All
-  # three use deploy's search path, so they run the same ssh. The
-  # k8s-node-reboot package names k8s-node-power reboot, off and on kreboot,
-  # koff and kon.
+  # command it is wherever a consumer links or wraps it, and puts deploy's
+  # runtime commands on its search path.
   postInstall = ''
     mkdir -p $out/libexec
     mv $out/bin/nix-deploy $out/libexec/nixfleet
     # nixfleet triage finds its playbook at <exe dir>/../share/nixfleet.
     install -Dm644 ${./triage-playbook.md} $out/share/nixfleet/triage-playbook.md
-    install -Dm755 ${../k8s-node-reboot/scripts/ops/k8s-node-network-audit.sh} \
-      $out/libexec/k8s-node-network-audit
     makeWrapper $out/libexec/nixfleet $out/bin/deploy \
       --argv0 deploy \
       --prefix PATH : ${deployPath}
-    makeWrapper $out/libexec/nixfleet $out/bin/k8s-node-power \
-      --argv0 k8s-node-power \
-      --set K8S_NODE_NETWORK_AUDIT_SCRIPT $out/libexec/k8s-node-network-audit \
-      --prefix PATH : ${deployPath} \
-      --prefix PATH : ${lib.makeBinPath [ kubectl-cnpg ]}
     makeWrapper $out/libexec/nixfleet $out/bin/runners \
       --argv0 runners \
       --prefix PATH : ${deployPath}
     makeWrapper $out/libexec/nixfleet $out/bin/nixfleet \
       --argv0 nixfleet \
-      --set K8S_NODE_NETWORK_AUDIT_SCRIPT $out/libexec/k8s-node-network-audit \
-      --prefix PATH : ${deployPath} \
-      --prefix PATH : ${lib.makeBinPath [ kubectl-cnpg ]}
+      --prefix PATH : ${deployPath}
   '';
 
   meta = with lib; {
-    description = "Inventory-driven NixOS/darwin and Home Manager deploy, node power and fleet status tool";
+    description = "Inventory-driven NixOS/darwin and Home Manager deploy, fleet reboot and status tool";
     mainProgram = "nixfleet";
     platforms = platforms.unix;
   };

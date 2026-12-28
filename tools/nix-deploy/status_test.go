@@ -16,8 +16,8 @@ import (
 	"nix-deploy/bootcheck"
 )
 
-// nixfleet status against canned ssh, sh and kubectl answers; nothing reaches
-// a real host or cluster.
+// nixfleet status against canned ssh and sh answers; nothing reaches a real
+// host.
 
 const statusInventory = `{
   "schemaVersion": 1, "operatorHost": "xyz", "homeManagerUser": "alc", "homeOutputPrefix": "alc-",
@@ -29,8 +29,7 @@ const statusInventory = `{
   "sshHosts": {"node": "node.invalid", "solo": "solo.invalid", "k1": "k1.invalid"},
   "systemSshUsers": {"solo": "operator"},
   "systemRemoteSudoHosts": ["solo"],
-  "systemActivationModes": {},
-  "kubernetesNodes": ["k1"]
+  "systemActivationModes": {}
 }`
 
 // systems renders bootcheck.Script output: the booted system uses kernel k1
@@ -51,28 +50,16 @@ func systems(current, kernel, initrd string) string {
 	return strings.Join(lines, "\n") + "\n"
 }
 
-const nodesJSON = `{"items": [
-  {"metadata": {"name": "edge"}, "spec": {"unschedulable": true},
-   "status": {"conditions": [{"type": "Ready", "status": "True"}]}},
-  {"metadata": {"name": "k1"}, "spec": {},
-   "status": {"conditions": [{"type": "Ready", "status": "False"}]}},
-  {"metadata": {"name": "other"}, "spec": {}, "status": {}}
-]}`
-
 // fakeFleet answers the status commands and records them.
 type fakeFleet struct {
-	lock    sync.Mutex
-	calls   [][]string
-	kubectl func() (string, string, int)
+	lock  sync.Mutex
+	calls [][]string
 }
 
 func (f *fakeFleet) run(timeout time.Duration, argv ...string) (string, string, int) {
 	f.lock.Lock()
 	f.calls = append(f.calls, argv)
 	f.lock.Unlock()
-	if argv[0] == "kubectl" {
-		return f.kubectl()
-	}
 	last := argv[len(argv)-1]
 	if argv[0] == "sh" {
 		// This machine: switched to a new kernel, with runner units.
@@ -104,9 +91,6 @@ func newStatusCheck(t *testing.T, f *fakeFleet) *statusCheck {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f.kubectl == nil {
-		f.kubectl = func() (string, string, int) { return nodesJSON, "", 0 }
-	}
 	return &statusCheck{inv: inv, self: "xyz", sshArgs: []string{"-o", "ConnectTimeout=30"}, connectTimeout: "5", run: f.run}
 }
 
@@ -136,16 +120,9 @@ func TestStatusReadsEachHost(t *testing.T) {
 	if xyz.Runners == nil || xyz.Runners.Active != 1 || xyz.Runners.Total != 2 || !reflect.DeepEqual(xyz.Runners.Units[1], runnerUnit{Unit: "gitea-runner-spare.service", State: "failed", SubState: "failed"}) {
 		t.Errorf("xyz runners: %+v", xyz.Runners)
 	}
-	if xyz.Node != nil {
-		t.Errorf("xyz is no node: %+v", xyz.Node)
-	}
 	node := hostByName(t, report, "node")
 	if node.RebootNeeded == nil || *node.RebootNeeded || node.Runners != nil {
 		t.Errorf("node: %+v", node)
-	}
-	// The node is named by the host's alias.
-	if node.Node == nil || *node.Node != (nodeStatus{Name: "edge", Cordoned: true, Ready: true}) {
-		t.Errorf("node's node: %+v", node.Node)
 	}
 	solo := hostByName(t, report, "solo")
 	if solo.Reachable || solo.RebootNeeded != nil || !strings.Contains(solo.Error, "Connection timed out") {
@@ -159,25 +136,14 @@ func TestStatusReadsEachHost(t *testing.T) {
 	if !k1.Reachable || k1.RebootNeeded != nil || !strings.Contains(k1.RebootReason, "cannot compare initrd") {
 		t.Errorf("k1: %+v", k1)
 	}
-	if k1.Node == nil || k1.Node.Cordoned || k1.Node.Ready {
-		t.Errorf("k1's node: %+v", k1.Node)
-	}
 	spare := hostByName(t, report, "spare")
 	if spare.Reachable || spare.Error != "no answer within 30s" {
 		t.Errorf("spare: %+v", spare)
 	}
-	if !report.Cluster.Reachable || report.Cluster.Nodes != 3 {
-		t.Errorf("cluster: %+v", report.Cluster)
-	}
-
-	// Only reads: one kubectl get, local sh for this machine, and the boot
-	// check over SSH with BatchMode and the status connect timeout first.
+	// Only reads: local sh for this machine, and the boot check over SSH
+	// with BatchMode and the status connect timeout first.
 	for _, call := range f.calls {
 		switch call[0] {
-		case "kubectl":
-			if !slices.Equal(call, []string{"kubectl", "get", "nodes", "-o", "json", "--request-timeout=10s"}) {
-				t.Errorf("kubectl call: %v", call)
-			}
 		case "sh":
 		case "ssh":
 			if !slices.Equal(call[1:7], []string{"-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ConnectionAttempts=1"}) ||
@@ -188,24 +154,23 @@ func TestStatusReadsEachHost(t *testing.T) {
 			t.Errorf("unexpected call: %v", call)
 		}
 	}
-	if len(f.calls) != 7 {
+	if len(f.calls) != 6 {
 		t.Errorf("%d calls: %v", len(f.calls), f.calls)
 	}
 
 	var out bytes.Buffer
 	printStatus(&out, nil, report)
 	for _, want := range []string{
-		"host         ssh          system           reboot   node                  runners  boot\n",
-		"xyz          ok           switched         yes      -                     1/2      -\n",
-		"node         ok           booted           no       cordoned              -        -\n",
-		"solo         unreachable  -                -        -                     -        -\n",
-		"mac          ok           darwin           -        -                     -        -\n",
-		"k1           ok           booted           unknown  schedulable,notready  -        -\n",
+		"host         ssh          system           reboot   runners  boot\n",
+		"xyz          ok           switched         yes      1/2      -\n",
+		"node         ok           booted           no       -        -\n",
+		"solo         unreachable  -                -        -        -\n",
+		"mac          ok           darwin           -        -        -\n",
+		"k1           ok           booted           unknown  -        -\n",
 		"[xyz] reboot needed: kernel differs between the booted system and the current or next-boot system\n",
 		"[solo] unreachable: ssh: connect to host solo.invalid port 22: Connection timed out\n",
 		"[k1] reboot unknown: cannot compare initrd",
 		"[spare] unreachable: no answer within 30s\n",
-		"cluster: 3 nodes\n",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("missing %q in:\n%s", want, out.String())
@@ -213,70 +178,10 @@ func TestStatusReadsEachHost(t *testing.T) {
 	}
 }
 
-// The inventory's kubernetesContext picks the cluster that is read.
-func TestStatusReadsInventoryContext(t *testing.T) {
-	f := &fakeFleet{}
-	s := newStatusCheck(t, f)
-	s.inv.KubernetesContext = "lab"
-	if report := s.collect([]string{"k1"}); !report.Cluster.Reachable {
-		t.Fatalf("cluster: %+v", report.Cluster)
-	}
-	want := []string{"kubectl", "--context=lab", "get", "nodes", "-o", "json", "--request-timeout=10s"}
-	if !slices.ContainsFunc(f.calls, func(call []string) bool { return slices.Equal(call, want) }) {
-		t.Errorf("no %v in %v", want, f.calls)
-	}
-}
-
-// An inventory that names no cluster has none to ask, or to report on.
-func TestStatusAsksNoClusterWithoutOne(t *testing.T) {
-	f := &fakeFleet{}
-	s := newStatusCheck(t, f)
-	s.inv.KubernetesNodes = nil
-	report := s.collect([]string{"k1", "node"})
-	if !report.Cluster.None || report.Cluster.Reachable || report.Hosts[0].Node != nil {
-		t.Errorf("report: %+v", report)
-	}
-	if slices.ContainsFunc(f.calls, func(call []string) bool { return call[0] == "kubectl" }) {
-		t.Errorf("kubectl was asked: %v", f.calls)
-	}
-	var out strings.Builder
-	printStatus(&out, newUI(s.inv.HostColors), report)
-	if strings.Contains(out.String(), "cluster:") {
-		t.Errorf("output: %s", out.String())
-	}
-}
-
 func TestStatusStagedSystem(t *testing.T) {
 	h := hostStatus{Reachable: true, OS: "Linux", BootedSystem: "/nix/store/a", CurrentSystem: "/nix/store/a", NextBootSystem: "/nix/store/b"}
 	if got := systemState(h); got != "booted,staged" {
 		t.Errorf("got %q", got)
-	}
-}
-
-// A cluster that cannot be read leaves every node unknown and fails nothing.
-func TestStatusWithoutCluster(t *testing.T) {
-	cases := map[string]struct {
-		answer func() (string, string, int)
-		want   string
-	}{
-		"unreachable": {func() (string, string, int) {
-			return "", "E1016 memcache.go\nThe connection to the server was refused\n", 1
-		}, "cluster: not read: The connection to the server was refused\n"},
-		"missing":   {func() (string, string, int) { return "", "", 127 }, "cluster: not read: kubectl is not available\n"},
-		"slow":      {func() (string, string, int) { return "", "", exitTimedOut }, "cluster: not read: kubectl did not answer within 15s\n"},
-		"malformed": {func() (string, string, int) { return "not json", "", 0 }, "cluster: not read: kubectl output does not decode"},
-	}
-	for name, c := range cases {
-		f := &fakeFleet{kubectl: c.answer}
-		report := newStatusCheck(t, f).collect([]string{"node", "k1"})
-		if report.Cluster.Reachable || report.Hosts[0].Node != nil || report.Hosts[1].Node != nil {
-			t.Errorf("%s: %+v", name, report)
-		}
-		var out bytes.Buffer
-		printStatus(&out, nil, report)
-		if !strings.Contains(out.String(), c.want) {
-			t.Errorf("%s: missing %q in:\n%s", name, c.want, out.String())
-		}
 	}
 }
 
@@ -297,17 +202,13 @@ func TestStatusJSONShape(t *testing.T) {
 	if document["version"] != version {
 		t.Errorf("version: %v", document["version"])
 	}
-	cluster := document["cluster"].(map[string]any)
-	if cluster["reachable"] != true || cluster["nodes"] != 3.0 {
-		t.Errorf("cluster: %v", cluster)
-	}
 	hosts := document["hosts"].([]any)
-	keys := []string{"bootCheck", "bootedSystem", "currentSystem", "host", "nextBootSystem", "node", "os", "reachable", "rebootDiffers", "rebootNeeded", "rebootReason", "runners"}
+	keys := []string{"bootCheck", "bootedSystem", "currentSystem", "host", "nextBootSystem", "os", "reachable", "rebootDiffers", "rebootNeeded", "rebootReason", "runners"}
 	xyz := hosts[0].(map[string]any)
 	if got := sortedKeys(xyz); !slices.Equal(got, keys) {
 		t.Errorf("xyz keys: %v", got)
 	}
-	if xyz["rebootNeeded"] != true || xyz["currentSystem"] != "/nix/store/bbb-nixos-system-new" || xyz["node"] != nil {
+	if xyz["rebootNeeded"] != true || xyz["currentSystem"] != "/nix/store/bbb-nixos-system-new" {
 		t.Errorf("xyz: %v", xyz)
 	}
 	runners := xyz["runners"].(map[string]any)
@@ -421,9 +322,6 @@ func TestStatusReadsBootCheck(t *testing.T) {
 	}
 	for _, c := range cases {
 		check := &statusCheck{inv: s.inv, self: "xyz", connectTimeout: "5", run: func(timeout time.Duration, argv ...string) (string, string, int) {
-			if argv[0] == "kubectl" {
-				return nodesJSON, "", 0
-			}
 			if !strings.Contains(argv[len(argv)-1], "/run/nixfleet-boot-check/result") {
 				t.Errorf("no boot check read in %v", argv)
 			}
@@ -436,7 +334,7 @@ func TestStatusReadsBootCheck(t *testing.T) {
 		}
 		var out bytes.Buffer
 		printStatus(&out, nil, report)
-		if !strings.Contains(out.String(), "cordoned              -        "+c.row+"\n") || !strings.Contains(out.String(), c.note) {
+		if !strings.Contains(out.String(), "no       -        "+c.row+"\n") || !strings.Contains(out.String(), c.note) {
 			t.Errorf("%q: row %q or note %q missing in:\n%s", c.output, c.row, c.note, out.String())
 		}
 	}

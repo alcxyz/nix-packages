@@ -40,9 +40,6 @@ func TestParseInventoryAcceptsValidDocument(t *testing.T) {
 	fields["serialSystemHosts"] = []any{"node"}
 	fields["serialReadyCommand"] = "true"
 	fields["serialReadyTimeoutSeconds"] = 30.0
-	fields["kubernetesNodes"] = []any{"node"}
-	fields["kubernetesContext"] = "admin@lab"
-	fields["kubernetesCorePriorityClass"] = "core-infra"
 	fields["interactiveHosts"] = []any{"node"}
 	fields["rebootGuardCommand"] = "reboot-guard --quiet"
 	fields["rebootHookCommand"] = "reboot-hook"
@@ -63,15 +60,6 @@ func TestParseInventoryAcceptsValidDocument(t *testing.T) {
 	group := inv.group("node")
 	if group == nil || group.ReadyTimeout != 30 || group.ReadyCommand != "true" || inv.group("xyz") != nil {
 		t.Errorf("serial shorthand not loaded: %+v", inv.SerialGroups)
-	}
-	if !inv.isKubernetesNode("node") || inv.isKubernetesNode("xyz") {
-		t.Errorf("kubernetesNodes not loaded: %v", inv.KubernetesNodes)
-	}
-	if inv.KubernetesContext != "admin@lab" {
-		t.Errorf("kubernetesContext not loaded: %q", inv.KubernetesContext)
-	}
-	if inv.KubernetesCorePriorityClass != "core-infra" {
-		t.Errorf("kubernetesCorePriorityClass not loaded: %q", inv.KubernetesCorePriorityClass)
 	}
 	if !slices.Equal(inv.InteractiveHosts, []string{"node"}) || inv.RebootGuardCommand != "reboot-guard --quiet" || !inv.BootCheck {
 		t.Errorf("interactive hosts, guard or boot check not loaded: %v %q %t", inv.InteractiveHosts, inv.RebootGuardCommand, inv.BootCheck)
@@ -110,9 +98,6 @@ func TestParseInventoryDefaultsSerialTimeout(t *testing.T) {
 	}
 	if len(inv.SerialGroups) != 0 {
 		t.Errorf("unexpected serial groups: %+v", inv.SerialGroups)
-	}
-	if len(inv.KubernetesNodes) != 0 {
-		t.Errorf("unexpected Kubernetes nodes: %v", inv.KubernetesNodes)
 	}
 }
 
@@ -154,19 +139,10 @@ func TestParseInventoryRejects(t *testing.T) {
 			f["serialGroups"] = []any{map[string]any{"hosts": []any{"node"}, "readyTimeoutSeconds": 0.5}}
 		}, "does not satisfy"},
 		{"groups not a list", func(f map[string]any) { f["serialGroups"] = map[string]any{} }, "does not satisfy"},
-		{"unknown Kubernetes node", func(f map[string]any) { f["kubernetesNodes"] = []any{"missing"} }, "does not satisfy"},
-		{"duplicate Kubernetes node", func(f map[string]any) { f["kubernetesNodes"] = []any{"node", "node"} }, "does not satisfy"},
-		{"Kubernetes nodes not a list", func(f map[string]any) { f["kubernetesNodes"] = "node" }, "does not satisfy"},
-		{"null Kubernetes nodes", func(f map[string]any) { f["kubernetesNodes"] = nil }, "does not satisfy"},
-		{"empty Kubernetes context", func(f map[string]any) { f["kubernetesContext"] = "" }, "does not satisfy"},
-		{"Kubernetes context like an option", func(f map[string]any) { f["kubernetesContext"] = "-x" }, "does not satisfy"},
-		{"Kubernetes context not a string", func(f map[string]any) { f["kubernetesContext"] = 1.0 }, "does not satisfy"},
-		{"null Kubernetes context", func(f map[string]any) { f["kubernetesContext"] = nil }, "does not satisfy"},
-		{"empty core priority class", func(f map[string]any) { f["kubernetesCorePriorityClass"] = "" }, "does not satisfy"},
-		{"core priority class with capitals", func(f map[string]any) { f["kubernetesCorePriorityClass"] = "Core" }, "does not satisfy"},
-		{"core priority class like an option", func(f map[string]any) { f["kubernetesCorePriorityClass"] = "-core" }, "does not satisfy"},
-		{"core priority class too long", func(f map[string]any) { f["kubernetesCorePriorityClass"] = strings.Repeat("a", 254) }, "does not satisfy"},
-		{"core priority class not a string", func(f map[string]any) { f["kubernetesCorePriorityClass"] = []any{"core"} }, "does not satisfy"},
+		{"Kubernetes nodes", func(f map[string]any) { f["kubernetesNodes"] = []any{"node"} }, "the inventory has kubernetesNodes"},
+		{"empty Kubernetes nodes", func(f map[string]any) { f["kubernetesNodes"] = []any{} }, "the inventory has kubernetesNodes"},
+		{"Kubernetes context", func(f map[string]any) { f["kubernetesContext"] = "lab" }, "the inventory has kubernetesContext"},
+		{"core priority class", func(f map[string]any) { f["kubernetesCorePriorityClass"] = "core" }, "the inventory has kubernetesCorePriorityClass"},
 		{"unknown interactive host", func(f map[string]any) {
 			f["interactiveHosts"] = []any{"missing"}
 			f["rebootGuardCommand"] = "guard"

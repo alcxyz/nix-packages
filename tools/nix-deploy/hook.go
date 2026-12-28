@@ -61,7 +61,7 @@ func runHookCommand(ctx context.Context, command string, env []string) error {
 // reboot.
 func (f *fleetReboot) callHook(event string, vars map[string]string) {
 	command := f.inv.RebootHookCommand
-	if command == "" || f.opts.dryRun || f.opts.node.CheckOnly {
+	if command == "" || f.opts.dryRun || f.opts.checkOnly {
 		return
 	}
 	env := []string{"NIXFLEET_EVENT=" + event}
@@ -93,11 +93,8 @@ func mapsKeys(m map[string]string) []string {
 // group (empty for a group of its own) and its kind.
 func (h *hostReboot) hostHookVars() map[string]string {
 	kind := "host"
-	switch {
-	case h.target.self:
+	if h.target.self {
 		kind = "self"
-	case h.target.node:
-		kind = "node"
 	}
 	group := ""
 	if h.group.serial != nil {

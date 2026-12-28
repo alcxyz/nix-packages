@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -19,28 +19,21 @@ import (
 
 	"nix-deploy/bootcheck"
 	"nix-deploy/internal/process"
-	"nix-deploy/k8snode"
+	"nix-deploy/internal/runcmd"
 )
 
 const rebootUsage = `Usage: nixfleet reboot [--config FILE] [--all | <host>...] [--needed] [--dry-run]
-                       [--yes] [--include-self] [node options]
+                       [--yes] [--include-self] [--check-only]
+                       [--ssh-timeout SECONDS]
 
 Reboots the selected hosts, each under the policies the inventory gives it
 (ADR-0010). Hosts may be named by alias; --all selects the hosts deploy --all
-would. A run first reads every selected host as nixfleet status does, the
-cluster's nodes and its Pods, and prints the plan: groups, order, policies,
-and skips with their reasons. --dry-run stops there. Otherwise a terminal is asked to confirm, and without one the run
-needs --yes.
+would. A run first reads every selected host as nixfleet status does and
+prints the plan: groups, order, policies, and skips with their reasons.
+--dry-run stops there. Otherwise a terminal is asked to confirm, and without
+one the run needs --yes.
 
 Policies:
-  Kubernetes node   A host in the inventory's kubernetesNodes, whose node is
-                    named like the host, reboots behind every gate of
-                    k8s-node-power reboot, with the node options below. A
-                    host the cluster lists as a node but kubernetesNodes does
-                    not is refused. Node reboots never overlap, even across
-                    groups. An inventory with neither kubernetesNodes nor
-                    kubernetesContext has no cluster: no host is a node, and
-                    none is asked.
   serial group      Before a member goes down, every other member of its
                     serial group must pass the group's readyCommand; after it
                     returns, the member itself must. Each gate is retried
@@ -73,8 +66,8 @@ Policies:
                     or a busy reason that was not confirmed skips it), stops
                     its runner units and reboots. The summary comes first;
                     its boot check reports after the boot, in nixfleet
-                    status. A Kubernetes node or a member of a gated serial
-                    group is refused: it has no gates around its own reboot.
+                    status. A member of a gated serial group is refused: it
+                    has no gate around its own reboot.
   questions         Every question comes before anything starts, so the run
                     needs no attention once confirmed. Questions discard
                     input typed before them and read only while they wait.
@@ -84,31 +77,17 @@ Policies:
 
 Each serial group is a constraint group, and every other host a group of its
 own. Groups run concurrently and the members of a group one at a time, in
-inventory order, except that Kubernetes nodes holding fewer database
-primaries and core singletons go first. Core singletons are the Pods of the
-inventory's kubernetesCorePriorityClass that are the only Pod of their
-workload, other than those of a DaemonSet, a Job or a node; without that
-field none count. With two or more nodes to reboot,
-each waits for its turn with the PreferNoSchedule taint
-nixfleet/reboot-pending, so Pods a drain evicts prefer nodes that already
-rebooted, and a primary switchover a replica on one; the taint comes off as
-the node's turn ends (or, when that fails, at the end of the run), and a run
-that reboots a node takes off every mark it does not set. A group fails
-before anything in it changes when a host cannot be read, a node is
-refused, or the cluster's nodes (or, for a group with nodes, its Pods)
-cannot be read. A failure stops the rest of its
-group and leaves the host as it is (a node cordoned and drained, unless its
-drain or availability gate failed: it then still runs and is uncordoned,
-except with --leave-cordoned);
-the other groups go on. Every line a host prints starts with its name, and a summary
-of every host ends the run.
+inventory order. A group fails before anything in it changes when a host
+cannot be read. A failure stops the rest of its group and leaves the host as
+it is; the other groups go on. Every line a host prints starts with its
+name, and a summary of every host ends the run.
 
 With the inventory's rebootHookCommand, a run that reboots hosts runs it on
 this machine through sh, in its own process group (killed when the hook
 ends), never overlapping and for up to 60 seconds (65 for one that
 ignores the stop), at each event, with NIXFLEET_EVENT set to:
   run-start    NIXFLEET_HOSTS lists the hosts to reboot.
-  host-start   A host's turn starts (a node's, once it holds the node turn).
+  host-start   A host's turn starts.
   host-finish  It ended, with NIXFLEET_OUTCOME, NIXFLEET_REASON and
                NIXFLEET_DURATION (seconds); it follows every host-start,
                even after a failure or an interrupt, except for this
@@ -117,7 +96,7 @@ ignores the stop), at each event, with NIXFLEET_EVENT set to:
                turn ends with the reboot.
   run-finish   NIXFLEET_SUMMARY has a line per host, and NIXFLEET_FAILED
                is true or false; it comes before this machine's reboot.
-Host events set NIXFLEET_HOST, NIXFLEET_KIND (node, host or self) and
+Host events set NIXFLEET_HOST, NIXFLEET_KIND (host or self) and
 NIXFLEET_GROUP (the serial group, or empty). A hook that fails is a
 warning; --check-only and --dry-run run none. A hook can quiet monitoring
 between a host's start and finish and announce progress.
@@ -125,24 +104,18 @@ between a host's start and finish and announce progress.
 Options:
   --config FILE  The inventory; default NIX_DEPLOY_CONFIG.
   --all          Select the hosts deploy --all would.
-  --needed       Skip hosts whose reboot verdict is no, and for a node that
-                 is not cordoned; an unknown verdict reboots.
+  --needed       Skip hosts whose reboot verdict is no; an unknown verdict
+                 reboots.
   --dry-run      Print the plan and change nothing.
   --yes          Reboot without asking; busy interactive hosts are skipped,
                  and this machine is still put to the operator.
   --include-self Reboot this machine too, last (see above).
+  --check-only   Change nothing: run each host's guard, read its boot ID and
+                 wait for the ready gate of the other hosts in its serial
+                 group. For this machine only the guard runs.
+  --ssh-timeout SECONDS
+                 How long a rebooted host may take to return; default 900.
   -h, --help     Show this help.
-
-Node options are those of k8s-node-power reboot, applied to every Kubernetes
-node: --skip-drain, --force-drain, --bypass-pdb, --leave-cordoned,
---resume-maintenance (with exactly one host), --check-only, --drain-timeout,
---ready-timeout, --fence-timeout, --settle-timeout, --ssh-timeout,
---require-longhorn-backup-target and --min-free-pod-slots. --node,
---ssh-target and --context come from the inventory; every cluster read and
-node step uses its kubernetesContext, or the current context without one.
-Two node options apply to the other hosts too:
---check-only reads their boot ID and runs their ready gate only, changing
-nothing anywhere, and --ssh-timeout (default 900) bounds their return.
 
 The exit status is 0 when no host failed and 1 when one did; 2 for invalid
 arguments, a run that was not confirmed or --include-self without a
@@ -178,9 +151,6 @@ const (
 	outcomeNext = "next"
 )
 
-// nodeValueOptions are the node options that take a value.
-var nodeValueOptions = []string{"--drain-timeout", "--ready-timeout", "--fence-timeout", "--settle-timeout", "--ssh-timeout", "--min-free-pod-slots"}
-
 // safeUnit is a systemd service name that can be passed to a remote shell in
 // single quotes.
 var safeUnit = regexp.MustCompile(`^[A-Za-z0-9@._:\\-]+\.service$`)
@@ -201,14 +171,15 @@ type rebootOptions struct {
 	// includeSelf lets this machine reboot, last and after a confirmation
 	// on its terminal.
 	includeSelf bool
-	// node holds the validated node options every Kubernetes node starts
-	// from.
-	node k8snode.Options
+	// checkOnly reads each host's boot ID and runs its ready gate, changing
+	// nothing.
+	checkOnly bool
+	// sshTimeoutSeconds bounds the wait for a host's return.
+	sshTimeoutSeconds int
 }
 
 func parseRebootArgs(args []string) (rebootOptions, error) {
-	opts := rebootOptions{configFile: os.Getenv("NIX_DEPLOY_CONFIG")}
-	var nodeArgs []string
+	opts := rebootOptions{configFile: os.Getenv("NIX_DEPLOY_CONFIG"), sshTimeoutSeconds: 900}
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		switch {
@@ -216,7 +187,6 @@ func parseRebootArgs(args []string) (rebootOptions, error) {
 			opts.all = true
 		case arg == "--needed":
 			opts.needed = true
-			nodeArgs = append(nodeArgs, arg)
 		case arg == "--dry-run":
 			opts.dryRun = true
 		case arg == "--yes":
@@ -236,18 +206,20 @@ func parseRebootArgs(args []string) (rebootOptions, error) {
 			}
 		case arg == "-h" || arg == "--help":
 			return opts, errRebootHelp
-		case arg == "--node" || arg == "--ssh-target":
-			return opts, fmt.Errorf("%s comes from the inventory: each node is named like its host and reached at its system endpoint", arg)
-		case arg == "--context":
-			return opts, fmt.Errorf("--context comes from the inventory's kubernetesContext, which the ready gates and status also use")
-		case contains(nodeValueOptions, arg):
+		case arg == "--check-only":
+			opts.checkOnly = true
+		case arg == "--ssh-timeout":
 			if i+1 >= len(args) {
-				return opts, fmt.Errorf("%s requires a value", arg)
+				return opts, fmt.Errorf("--ssh-timeout requires a value")
 			}
-			nodeArgs = append(nodeArgs, arg, args[i+1])
 			i++
+			seconds, err := strconv.Atoi(args[i])
+			if err != nil || seconds < 0 {
+				return opts, fmt.Errorf("--ssh-timeout must be a whole number of seconds")
+			}
+			opts.sshTimeoutSeconds = seconds
 		case strings.HasPrefix(arg, "-"):
-			nodeArgs = append(nodeArgs, arg)
+			return opts, fmt.Errorf("unknown option: %s", arg)
 		default:
 			opts.hosts = append(opts.hosts, arg)
 		}
@@ -258,16 +230,6 @@ func parseRebootArgs(args []string) (rebootOptions, error) {
 	if !opts.all && len(opts.hosts) == 0 {
 		return opts, errNoHosts
 	}
-	// The node options are checked as one node's, before anything is read;
-	// each node then gets its own host, node and SSH target.
-	node, err := k8snode.ParseArgs("reboot", append(nodeArgs, "host"))
-	if err != nil {
-		return opts, err
-	}
-	if node.ResumeMaintenance && (opts.all || len(opts.hosts) != 1) {
-		return opts, fmt.Errorf("--resume-maintenance needs exactly one host")
-	}
-	opts.node = node
 	return opts, nil
 }
 
@@ -318,8 +280,7 @@ func runReboot(args []string) int {
 	f.readyInterval = values.readyInterval
 	f.terminal = stdinIsTerminal()
 
-	// An interrupt stops new steps; a node operation in progress cleans up
-	// as k8s-node-power does, and runner units stopped for a reboot that
+	// An interrupt stops new steps; runner units stopped for a reboot that
 	// did not start are started again.
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -367,9 +328,7 @@ type fleetReboot struct {
 	sleep func(context.Context, time.Duration) error
 	// fake, when set, answers the host and ready commands instead of
 	// running them; tests set it.
-	fake func(k8snode.Command) k8snode.Result
-	// nodeReboot reboots a Kubernetes node; tests replace it.
-	nodeReboot func(context.Context, k8snode.Options, *k8snode.Runner) int
+	fake func(runcmd.Command) runcmd.Result
 	// sudo runs sudo with the arguments on this machine's terminal; tests
 	// replace it.
 	sudo func(ctx context.Context, args ...string) error
@@ -379,14 +338,6 @@ type fleetReboot struct {
 	hookLock sync.Mutex
 	// outputLock keeps lines from concurrent hosts whole.
 	outputLock sync.Mutex
-	// nodeLock keeps node reboots from overlapping, even across groups: two
-	// nodes drained at once could leave the cluster without quorum or
-	// storage replicas.
-	nodeLock sync.Mutex
-	// marked are the nodes this run gave RebootPendingTaint. It is set
-	// before the groups start and changed only in a node's turn, under
-	// nodeLock, until they all ended.
-	marked []string
 }
 
 func newFleetReboot(inv *inventory, self string, opts rebootOptions, status *statusCheck) *fleetReboot {
@@ -404,9 +355,6 @@ func newFleetReboot(inv *inventory, self string, opts rebootOptions, status *sta
 		runnerPoll:    10 * time.Second,
 		sudoRefresh:   sudoRefresh,
 		sleep:         pauseContext,
-		nodeReboot: func(ctx context.Context, opts k8snode.Options, runner *k8snode.Runner) int {
-			return k8snode.New(ctx, opts, runner).Run()
-		},
 		sudo: func(ctx context.Context, args ...string) error {
 			cmd := exec.Command("sudo", args...)
 			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stderr, os.Stderr
@@ -430,14 +378,6 @@ func pauseContext(ctx context.Context, d time.Duration) error {
 // rebootTarget is one host's part in a fleet reboot.
 type rebootTarget struct {
 	host string
-	node bool
-	// primaries counts the database primaries on the node; -1 when unread.
-	primaries int
-	// core are the core service workloads with a single Pod, which runs on
-	// the node (inventory kubernetesCorePriorityClass); coreRead says they
-	// were counted.
-	core     []string
-	coreRead bool
 	// interactive hosts run the inventory's guard before their reboot, and
 	// self is this machine, rebooted last with --include-self. guard is
 	// what the guard found when the plan was made, and confirmed the busy
@@ -606,7 +546,6 @@ type rebootPlan struct {
 	groups []*rebootGroup
 	// notSelected are the hosts --all leaves out, with the reason.
 	notSelected []*rebootTarget
-	cluster     clusterStatus
 }
 
 // selfTarget is this machine when --include-self planned its reboot.
@@ -655,7 +594,7 @@ func (p *rebootPlan) size() (int, int) {
 // run plans the reboot, asks for confirmation, runs the groups and prints the
 // summary. It returns the exit status.
 func (f *fleetReboot) run(ctx context.Context, hosts []string) int {
-	if f.opts.includeSelf && !f.opts.dryRun && !f.opts.node.CheckOnly && !f.terminal {
+	if f.opts.includeSelf && !f.opts.dryRun && !f.opts.checkOnly && !f.terminal {
 		fmt.Fprintln(f.errOut, "nixfleet reboot: --include-self needs a terminal: this machine reboots only after a confirmation there, never from a script or an agent")
 		return 2
 	}
@@ -666,7 +605,7 @@ func (f *fleetReboot) run(ctx context.Context, hosts []string) int {
 		return 0
 	}
 	count, groups := p.size()
-	if count > 0 && !f.opts.node.CheckOnly {
+	if count > 0 && !f.opts.checkOnly {
 		if !f.opts.yes && !f.terminal {
 			fmt.Fprintln(f.errOut, "nixfleet reboot: standard input is not a terminal to confirm on; pass --yes to reboot without asking")
 			return 2
@@ -697,14 +636,10 @@ func (f *fleetReboot) run(ctx context.Context, hosts []string) int {
 		}
 	}
 	verb := "rebooting"
-	if f.opts.node.CheckOnly {
+	if f.opts.checkOnly {
 		verb = "checking"
 	}
 	fmt.Fprintf(f.out, "==> %s %d host(s) in %d group(s)\n", verb, count, groups)
-	if !f.opts.node.CheckOnly {
-		f.markPending(p)
-		defer f.clearMarks()
-	}
 	if hosts := p.rebootingHosts(); len(hosts) > 0 {
 		f.callHook(hookRunStart, map[string]string{"HOSTS": strings.Join(hosts, " ")})
 	}
@@ -901,13 +836,10 @@ func (f *fleetReboot) excluded(host string) string {
 }
 
 // selfRefusal says why this machine cannot reboot itself, or "": its own
-// reboot has no node gates and no serial group around it, so a Kubernetes
-// node or a member of a gated serial group reboots from another machine.
+// reboot has no serial group around it, so a member of a gated serial group
+// reboots from another machine.
 func (f *fleetReboot) selfRefusal(t *rebootTarget) string {
-	switch serial := f.inv.group(t.host); {
-	case t.node:
-		return "this machine is a Kubernetes node; reboot it from another machine, behind the node gates"
-	case serial != nil && serial.ReadyCommand != "":
+	if serial := f.inv.group(t.host); serial != nil && serial.ReadyCommand != "" {
 		return "this machine is in serial group " + f.serialName(serial) + "; reboot it from another machine, behind the ready gate"
 	}
 	return ""
@@ -919,7 +851,7 @@ func (t *rebootTarget) guarded(inv *inventory) bool {
 	return t.interactive || t.self && inv.RebootGuardCommand != ""
 }
 
-// plan reads the selected hosts and the cluster and decides, for each host,
+// plan reads the selected hosts and decides, for each host,
 // its group, its place in it and its policies, or why it is skipped or its
 // group fails.
 func (f *fleetReboot) plan(hosts []string) *rebootPlan {
@@ -927,8 +859,7 @@ func (f *fleetReboot) plan(hosts []string) *rebootPlan {
 	var targets []*rebootTarget
 	var read []string
 	for _, host := range hosts {
-		t := &rebootTarget{host: host, node: f.inv.isKubernetesNode(host), primaries: -1,
-			interactive: f.inv.isInteractive(host), self: host == f.self}
+		t := &rebootTarget{host: host, interactive: f.inv.isInteractive(host), self: host == f.self}
 		if reason := f.excluded(host); reason != "" {
 			if f.opts.all {
 				t.skip = reason
@@ -943,14 +874,13 @@ func (f *fleetReboot) plan(hosts []string) *rebootPlan {
 	}
 
 	report := f.status.collect(read)
-	p.cluster = report.Cluster
 	states := map[string]hostStatus{}
 	for _, h := range report.Hosts {
 		states[h.Host] = h
 	}
 	for _, t := range targets {
 		if t.skip == "" {
-			f.decide(t, states[t.host], report.Cluster)
+			f.decide(t, states[t.host])
 		}
 	}
 
@@ -987,7 +917,6 @@ func (f *fleetReboot) plan(hosts []string) *rebootPlan {
 			})
 		}
 	}
-	f.orderNodes(p)
 	if last != nil {
 		p.groups = append(p.groups, last)
 	}
@@ -996,7 +925,7 @@ func (f *fleetReboot) plan(hosts []string) *rebootPlan {
 			if t.guarded(f.inv) && t.skip == "" && t.fail == "" {
 				t.guard = f.runGuard(t)
 				// A check runs a blocked host's checks all the same.
-				if len(t.guard.block) > 0 && !f.opts.node.CheckOnly {
+				if len(t.guard.block) > 0 && !f.opts.checkOnly {
 					t.skip = "blocked: " + strings.Join(t.guard.block, "; ")
 				}
 			}
@@ -1006,9 +935,8 @@ func (f *fleetReboot) plan(hosts []string) *rebootPlan {
 }
 
 // decide sets a read host's policies, or why it is skipped or its group
-// fails. A clear "no" verdict skips only with --needed, and a node only when
-// it is not cordoned: a cordoned node is in unfinished maintenance.
-func (f *fleetReboot) decide(t *rebootTarget, h hostStatus, cluster clusterStatus) {
+// fails. A clear "no" verdict skips only with --needed.
+func (f *fleetReboot) decide(t *rebootTarget, h hostStatus) {
 	switch {
 	case !h.Reachable:
 		t.fail = "unreachable: " + h.Error
@@ -1024,23 +952,8 @@ func (f *fleetReboot) decide(t *rebootTarget, h hostStatus, cluster clusterStatu
 		// NixOS, or not one the policies can verify after a reboot.
 		t.skip = "no NixOS booted and current system to read; reported only"
 		return
-	case !t.node && h.Node != nil:
-		t.fail = fmt.Sprintf("the cluster lists it as node %s, but kubernetesNodes does not; refusing a reboot without the node gates", h.Node.Name)
-		return
-	case f.opts.needed && h.RebootNeeded != nil && !*h.RebootNeeded && (!t.node || h.Node != nil && !h.Node.Cordoned):
+	case f.opts.needed && h.RebootNeeded != nil && !*h.RebootNeeded:
 		t.skip = "no reboot needed: " + h.RebootReason
-		return
-	case !cluster.Reachable && t.node:
-		t.fail = "the cluster's nodes cannot be read: " + cluster.Error
-		return
-	case !cluster.Reachable && !cluster.None:
-		t.fail = "the cluster's nodes cannot be read, so whether it is a Kubernetes node cannot be told: " + cluster.Error
-		return
-	case t.node && h.Node == nil:
-		t.fail = "kubernetesNodes lists it, but the cluster has no node " + t.host
-		return
-	case t.node && h.Node.Name != t.host:
-		t.fail = fmt.Sprintf("its node is named %s; kubernetesNodes needs node names equal to host names", h.Node.Name)
 		return
 	}
 	if h.Runners == nil {
@@ -1061,305 +974,6 @@ func (f *fleetReboot) decide(t *rebootTarget, h hostStatus, cluster clusterStatu
 			return
 		}
 		t.runners = append(t.runners, unit.Unit)
-	}
-}
-
-// orderNodes puts the Kubernetes nodes of each group that hold fewer
-// database primaries and core singletons first: a node reboot moves each of
-// them, and the later a node reboots, the more nodes that already rebooted
-// can take them. Nodes with equal counts, and the other hosts, keep the
-// inventory order. A group whose placement cannot be read fails.
-func (f *fleetReboot) orderNodes(p *rebootPlan) {
-	var placements map[string]*placement
-	var readErr error
-	read := false
-	for _, g := range p.groups {
-		var slots []int
-		var nodes []*rebootTarget
-		for i, t := range g.members {
-			if t.node && t.skip == "" && t.fail == "" {
-				slots = append(slots, i)
-				nodes = append(nodes, t)
-			}
-		}
-		if len(nodes) == 0 {
-			continue
-		}
-		if !read {
-			placements, readErr = f.readPlacement()
-			read = true
-		}
-		if readErr != nil {
-			for _, t := range nodes {
-				t.fail = "the cluster's Pods cannot be read: " + readErr.Error()
-			}
-			continue
-		}
-		for _, t := range nodes {
-			t.primaries = 0
-			if at := placements[t.host]; at != nil {
-				t.primaries = at.primaries
-				t.core = at.core
-			}
-			t.coreRead = f.inv.KubernetesCorePriorityClass != ""
-		}
-		sort.SliceStable(nodes, func(i, j int) bool { return nodes[i].moves() < nodes[j].moves() })
-		for i, slot := range slots {
-			g.members[slot] = nodes[i]
-		}
-	}
-}
-
-// moves counts what a node reboot moves to another node.
-func (t *rebootTarget) moves() int {
-	return t.primaries + len(t.core)
-}
-
-// placement is what runs on a node that a node reboot moves: database
-// primaries and core singletons.
-type placement struct {
-	primaries int
-	core      []string
-}
-
-// podList is the part of kubectl's Pod list that placement needs.
-type podList struct {
-	Items []struct {
-		Metadata struct {
-			Namespace         string            `json:"namespace"`
-			Name              string            `json:"name"`
-			Labels            map[string]string `json:"labels"`
-			DeletionTimestamp *string           `json:"deletionTimestamp"`
-			OwnerReferences   []struct {
-				Kind       string `json:"kind"`
-				Name       string `json:"name"`
-				Controller bool   `json:"controller"`
-			} `json:"ownerReferences"`
-		} `json:"metadata"`
-		Spec struct {
-			NodeName          string `json:"nodeName"`
-			PriorityClassName string `json:"priorityClassName"`
-		} `json:"spec"`
-		Status struct {
-			Phase string `json:"phase"`
-		} `json:"status"`
-	} `json:"items"`
-}
-
-// readPlacement reads, for each node, the CloudNativePG primary Pods and
-// the core singletons on it: Pods of the inventory's core priority class
-// that are the only live Pod of their workload.
-func (f *fleetReboot) readPlacement() (map[string]*placement, error) {
-	stdout, err := f.kubectl("get", "pods", "-A", "-o", "json", "--request-timeout=10s")
-	if err != nil {
-		return nil, err
-	}
-	var list podList
-	if err := json.Unmarshal([]byte(stdout), &list); err != nil {
-		return nil, fmt.Errorf("kubectl output does not decode: %v", err)
-	}
-	placements := map[string]*placement{}
-	at := func(node string) *placement {
-		if placements[node] == nil {
-			placements[node] = &placement{}
-		}
-		return placements[node]
-	}
-	class := f.inv.KubernetesCorePriorityClass
-	// pods counts the live Pods of each core workload, by namespace,
-	// controller kind and name; nodes holds the node of its last one, and
-	// names the name the plan shows.
-	pods := map[string]int{}
-	nodes := map[string]string{}
-	names := map[string]string{}
-	for _, item := range list.Items {
-		meta := item.Metadata
-		node := item.Spec.NodeName
-		if meta.DeletionTimestamp != nil || node == "" || item.Status.Phase == "Succeeded" || item.Status.Phase == "Failed" {
-			continue
-		}
-		if meta.Labels["cnpg.io/instanceRole"] == "primary" {
-			at(node).primaries++
-		}
-		if class == "" || item.Spec.PriorityClassName != class {
-			continue
-		}
-		kind, name := "Pod", meta.Name
-		for _, owner := range meta.OwnerReferences {
-			if owner.Controller {
-				kind, name = owner.Kind, owner.Name
-				break
-			}
-		}
-		switch kind {
-		case "DaemonSet", "Job", "Node":
-			// A DaemonSet runs a Pod on every node, a Job's Pod ends, and a
-			// static Pod belongs to its node: a node reboot moves none.
-			continue
-		case "ReplicaSet":
-			// A Deployment's ReplicaSet is named after it and the Pod
-			// template's hash.
-			if hash := meta.Labels["pod-template-hash"]; hash != "" {
-				name = strings.TrimSuffix(name, "-"+hash)
-			}
-		}
-		key := meta.Namespace + "/" + kind + "/" + name
-		pods[key]++
-		nodes[key] = node
-		names[key] = meta.Namespace + "/" + name
-	}
-	for key, count := range pods {
-		if count == 1 {
-			at(nodes[key]).core = append(at(nodes[key]).core, names[key])
-		}
-	}
-	for _, p := range placements {
-		sort.Strings(p.core)
-	}
-	return placements, nil
-}
-
-// kubectl runs a kubectl command in the inventory's context and returns its
-// output, or an error from the last line it wrote to stderr.
-func (f *fleetReboot) kubectl(args ...string) (string, error) {
-	return f.kubectlRun(false, args...)
-}
-
-func (f *fleetReboot) kubectlRun(cleanup bool, args ...string) (string, error) {
-	run := f.status.run
-	if cleanup && f.status.cleanupRun != nil {
-		run = f.status.cleanupRun
-	}
-	stdout, stderr, status := run(kubectlTimeout, f.status.kubectl(args...)...)
-	switch {
-	case status == exitTimedOut:
-		return "", fmt.Errorf("kubectl did not answer within %s", kubectlTimeout)
-	case status != 0:
-		message := oneLine(lastLine(stderr))
-		if message == "" {
-			message = fmt.Sprintf("kubectl exited with status %d", status)
-		}
-		return "", errors.New(message)
-	}
-	return stdout, nil
-}
-
-// pendingNodes are the Kubernetes nodes the run will reboot, in no
-// particular order.
-func (p *rebootPlan) pendingNodes() []string {
-	var nodes []string
-	for _, g := range p.groups {
-		if g.failed() {
-			continue
-		}
-		for _, t := range g.members {
-			if t.node && t.skip == "" {
-				nodes = append(nodes, t.host)
-			}
-		}
-	}
-	return nodes
-}
-
-// markPending gives the nodes the run will reboot RebootPendingTaint, with
-// the PreferNoSchedule effect, when there are two or more: Pods a drain
-// evicts then prefer nodes that already rebooted, and a primary switchover
-// a replica on one, so they move once. It takes any other mark off, such as
-// one an interrupted run left, and tracks every mark it found, so a node
-// whose mark cannot be refreshed still loses it. A run that reboots no node
-// changes no mark. The marks only steer the scheduler, so a run whose marks
-// cannot be set goes on without them.
-func (f *fleetReboot) markPending(p *rebootPlan) {
-	pending := p.pendingNodes()
-	if len(pending) == 0 {
-		return
-	}
-	var wanted []string
-	if len(pending) >= 2 {
-		wanted = pending
-	}
-	stdout, err := f.kubectl("get", "nodes", "-o", "json", "--request-timeout=10s")
-	var nodes struct {
-		Items []struct {
-			Metadata struct {
-				Name string `json:"name"`
-			} `json:"metadata"`
-			Spec struct {
-				Taints []struct {
-					Key string `json:"key"`
-				} `json:"taints"`
-			} `json:"spec"`
-		} `json:"items"`
-	}
-	if err == nil {
-		if decodeErr := json.Unmarshal([]byte(stdout), &nodes); decodeErr != nil {
-			err = fmt.Errorf("kubectl output does not decode: %v", decodeErr)
-		}
-	}
-	if err != nil {
-		fmt.Fprintf(f.out, "warning: the nodes' reboot marks cannot be read, so none are set or removed: %v\n", err)
-		return
-	}
-	for _, n := range nodes.Items {
-		for _, t := range n.Spec.Taints {
-			if t.Key == k8snode.RebootPendingTaint && !slices.Contains(f.marked, n.Metadata.Name) {
-				f.marked = append(f.marked, n.Metadata.Name)
-			}
-		}
-	}
-	for _, node := range slices.Clone(f.marked) {
-		if !slices.Contains(wanted, node) {
-			f.warnUnmark(node, f.unmark(node))
-		}
-	}
-	for _, node := range wanted {
-		_, err := f.kubectl("taint", "nodes", node, k8snode.RebootPendingTaint+"=true:PreferNoSchedule", "--overwrite")
-		if err != nil {
-			fmt.Fprintf(f.out, "warning: cannot mark %s as waiting for its reboot: %v\n", node, err)
-			continue
-		}
-		if !slices.Contains(f.marked, node) {
-			f.marked = append(f.marked, node)
-		}
-	}
-}
-
-// unmark takes RebootPendingTaint off a node. The node stays in marked
-// until that succeeds, so the end of the run tries again; a mark or node
-// that is gone already counts as removed, by kubectl's exact messages.
-func (f *fleetReboot) unmark(node string) error {
-	_, err := f.kubectlRun(true, "taint", "nodes", node, k8snode.RebootPendingTaint+":PreferNoSchedule-")
-	if err != nil {
-		message := err.Error()
-		gone := strings.HasSuffix(message, fmt.Sprintf("taint %q not found", k8snode.RebootPendingTaint+":PreferNoSchedule")) ||
-			strings.HasSuffix(message, fmt.Sprintf("nodes %q not found", node))
-		if !gone {
-			return err
-		}
-	}
-	f.marked = slices.DeleteFunc(f.marked, func(name string) bool { return name == node })
-	return nil
-}
-
-// unmarkWarning says how to finish an unmark that failed, or "".
-func unmarkWarning(node string, err error) string {
-	if err == nil {
-		return ""
-	}
-	return fmt.Sprintf("warning: cannot remove the reboot mark from %s: %v; remove its %s taint by hand", node, err, k8snode.RebootPendingTaint)
-}
-
-func (f *fleetReboot) warnUnmark(node string, err error) {
-	if warning := unmarkWarning(node, err); warning != "" {
-		fmt.Fprintln(f.out, warning)
-	}
-}
-
-// clearMarks takes the mark off the nodes whose turn did not end, after a
-// failure or an interrupt, and off those whose unmark failed before.
-func (f *fleetReboot) clearMarks() {
-	for _, node := range slices.Clone(f.marked) {
-		f.warnUnmark(node, f.unmark(node))
 	}
 }
 
@@ -1384,19 +998,6 @@ func indexOf(values []string, value string) int {
 // policies describes what a host's reboot involves.
 func (t *rebootTarget) policies(g *rebootGroup) string {
 	parts := []string{"plain host"}
-	if t.node {
-		parts[0] = "Kubernetes node"
-		if t.primaries >= 0 {
-			parts[0] = fmt.Sprintf("Kubernetes node with %d database primaries", t.primaries)
-		}
-		switch {
-		case !t.coreRead:
-		case len(t.core) == 0:
-			parts[0] += " and no core singletons"
-		default:
-			parts[0] += " and core singletons " + strings.Join(t.core, " ")
-		}
-	}
 	if g.serial != nil && g.serial.ReadyCommand != "" {
 		parts = append(parts, "ready gate")
 	}
@@ -1451,14 +1052,9 @@ func (f *fleetReboot) printPlan(p *rebootPlan) {
 			}
 		}
 	}
-	if pending := p.pendingNodes(); len(pending) >= 2 && !f.opts.node.CheckOnly {
-		fmt.Fprintf(f.out, "scheduling: %s wait for their turn with the PreferNoSchedule taint %s, so Pods a drain evicts prefer nodes that already rebooted\n",
-			strings.Join(pending, " "), k8snode.RebootPendingTaint)
-	}
 	for _, t := range p.notSelected {
 		fmt.Fprintf(f.out, "not selected: %s: %s\n", f.ui.hostName(t.host, t.host), t.skip)
 	}
-	printCluster(f.out, p.cluster)
 }
 
 // runGroup runs a group's members one at a time; a failure stops the rest.
@@ -1578,7 +1174,7 @@ type hostReboot struct {
 	group  *rebootGroup
 	target *rebootTarget
 	out    *prefixWriter
-	runner *k8snode.Runner
+	runner *runcmd.Runner
 	// bootID is the host's boot ID before the reboot.
 	bootID string
 	// stopped are the runner units this run stopped.
@@ -1594,7 +1190,7 @@ func (f *fleetReboot) newHostReboot(ctx context.Context, g *rebootGroup, t *rebo
 		group:  g,
 		target: t,
 		out:    out,
-		runner: &k8snode.Runner{Stdout: out, Stderr: out, Fake: f.fake},
+		runner: &runcmd.Runner{Stdout: out, Stderr: out, Fake: f.fake},
 	}
 }
 
@@ -1608,19 +1204,7 @@ func (h *hostReboot) log(format string, args ...any) {
 func (h *hostReboot) run() (outcome, reason string) {
 	t := h.target
 	h.log("%s: %s", t.host, t.policies(h.group))
-	if t.node {
-		// Node reboots take turns across groups. The turn is taken before
-		// the ready gate and the runner stop, so neither waits on another
-		// node, and held until this node passed its checks after the boot.
-		h.f.nodeLock.Lock()
-		defer h.f.nodeLock.Unlock()
-		defer h.endTurn()
-		if h.ctx.Err() != nil {
-			return h.failure(errStopped)
-		}
-	}
-	// The host's events pair up, the finish on every return, and a node's
-	// both fall in its turn, so the next node starts after it finished.
+	// The host's events pair up, the finish on every return.
 	start := time.Now()
 	h.f.callHook(hookHostStart, h.hostHookVars())
 	defer func() { h.finishHook(start, outcome, reason) }()
@@ -1640,12 +1224,7 @@ func (h *hostReboot) run() (outcome, reason string) {
 			}
 		}
 	}
-	if h.f.opts.node.CheckOnly {
-		if t.node {
-			if status := h.runNode(); status != 0 {
-				return h.failure(fmt.Errorf("the node checks failed (status %d)", status))
-			}
-		}
+	if h.f.opts.checkOnly {
 		h.log("checks passed; nothing was changed")
 		return outcomeChecked, ""
 	}
@@ -1653,15 +1232,7 @@ func (h *hostReboot) run() (outcome, reason string) {
 		h.startRunners()
 		return h.failure(err)
 	}
-	if t.node {
-		rebooted, err := h.rebootNode()
-		if err != nil {
-			return h.failure(err)
-		}
-		if !rebooted {
-			return outcomeSkipped, "the node reboot found no reboot needed"
-		}
-	} else if err := h.rebootPlain(); err != nil {
+	if err := h.rebootPlain(); err != nil {
 		return h.failure(err)
 	}
 	if err := h.verify(); err != nil {
@@ -1688,7 +1259,7 @@ func (h *hostReboot) passGuard() (string, string) {
 // not confirmed before the start.
 func (h *hostReboot) guardVerdict(g *guardResult) (string, string) {
 	switch {
-	case h.f.opts.node.CheckOnly:
+	case h.f.opts.checkOnly:
 		return "", ""
 	case len(g.block) > 0:
 		return outcomeSkipped, "blocked: " + strings.Join(g.block, "; ")
@@ -1722,7 +1293,7 @@ func (h *hostReboot) runSelf() (outcome, reason string) {
 	for _, line := range g.lines() {
 		h.log("%s", line)
 	}
-	if h.f.opts.node.CheckOnly {
+	if h.f.opts.checkOnly {
 		h.log("checks passed; nothing was changed")
 		return outcomeChecked, ""
 	}
@@ -1749,9 +1320,9 @@ func (h *hostReboot) runSelf() (outcome, reason string) {
 	}
 	h.log("rebooting %s; after the boot, nixfleet status shows its boot check", t.host)
 	h.out.flush()
-	r := h.runner.Run(h.ctx, k8snode.Command{Argv: h.hostCommand("10", h.privileged("systemctl reboot")), Timeout: rebootCommandBound})
+	r := h.runner.Run(h.ctx, runcmd.Command{Argv: h.hostCommand("10", h.privileged("systemctl reboot")), Timeout: rebootCommandBound})
 	switch {
-	case r.Status == k8snode.StatusNotStarted:
+	case r.Status == runcmd.StatusNotStarted:
 		// Interrupted before the reboot command started: the machine
 		// stays up, so its runners start again.
 		h.startRunners()
@@ -1783,7 +1354,7 @@ func (h *hostReboot) waitBootCheck() error {
 	clock := waitClock{start: time.Now()}
 	last := "no answer"
 	for {
-		r := h.runner.Run(h.ctx, k8snode.Command{
+		r := h.runner.Run(h.ctx, runcmd.Command{
 			Argv:    h.sshCommand("10", bootcheck.RemoteCommand(bootCheckScript)),
 			Quiet:   true,
 			Timeout: bootIDTimeout,
@@ -1819,18 +1390,6 @@ func (h *hostReboot) waitBootCheck() error {
 	}
 }
 
-// endTurn takes the reboot mark off a node whose turn ended, whatever its
-// outcome: it no longer waits for a reboot, whether or not a failure left
-// it cordoned.
-func (h *hostReboot) endTurn() {
-	if !slices.Contains(h.f.marked, h.target.host) {
-		return
-	}
-	if err := h.f.unmark(h.target.host); err != nil {
-		h.log("warning: cannot remove the reboot mark from %s yet: %v; the run tries again at its end", h.target.host, err)
-	}
-}
-
 func (h *hostReboot) failure(err error) (string, string) {
 	if h.ctx.Err() != nil && !errors.Is(err, errStopped) {
 		err = fmt.Errorf("interrupted: %v", err)
@@ -1862,7 +1421,7 @@ func (h *hostReboot) privileged(command string) string {
 
 // probeBootID reads the boot ID once and returns it with ssh's status.
 func (h *hostReboot) probeBootID(ctx context.Context, connectTimeout string) (string, int) {
-	r := h.runner.Run(ctx, k8snode.Command{
+	r := h.runner.Run(ctx, runcmd.Command{
 		Argv:    h.sshCommand(connectTimeout, "cat /proc/sys/kernel/random/boot_id"),
 		Quiet:   true,
 		Timeout: bootIDTimeout,
@@ -1918,7 +1477,7 @@ func (h *hostReboot) waitReady(host string) error {
 			break
 		}
 		attempts++
-		r := h.runner.Run(h.ctx, k8snode.Command{Argv: []string{"bash", "-c", command}, Timeout: remaining, Passthrough: true})
+		r := h.runner.Run(h.ctx, runcmd.Command{Argv: []string{"bash", "-c", command}, Timeout: remaining, Passthrough: true})
 		if h.ctx.Err() != nil {
 			return errStopped
 		}
@@ -1957,7 +1516,7 @@ func (h *hostReboot) stopRunners() error {
 	if len(units) == 0 {
 		// Even an all-inactive plan must not reboot behind an outstanding resume.
 		script := runnerRebootLocked("[ ! -e " + runnerRebootDir + " ] || { echo 'reboot refused: outstanding runner stop record; use nixfleet runners resume' >&2; exit 1; }")
-		r := h.runner.Run(h.ctx, k8snode.Command{Argv: h.hostCommand("10", h.privileged(script)), Timeout: bootIDTimeout})
+		r := h.runner.Run(h.ctx, runcmd.Command{Argv: h.hostCommand("10", h.privileged(script)), Timeout: bootIDTimeout})
 		if r.Status != 0 {
 			return fmt.Errorf("cannot exclude an outstanding reboot runner stop (status %d); next: %s", r.Status, runnerResumeCommand(h.target.host, h.f.opts.configFile))
 		}
@@ -1974,7 +1533,7 @@ func (h *hostReboot) stopRunners() error {
 	}
 	h.runnerStopOwner = owner
 	h.stopped = units
-	r := h.runner.Run(h.ctx, k8snode.Command{
+	r := h.runner.Run(h.ctx, runcmd.Command{
 		Argv:    h.hostCommand("10", h.privileged(runnerStopScript(owner, info, units))),
 		Timeout: runnerStopTimeout,
 	})
@@ -1998,7 +1557,7 @@ func (h *hostReboot) startRunners() {
 	units := h.stopped
 	h.stopped = nil
 	h.log("starting %s again", strings.Join(units, " "))
-	r := h.runner.Run(context.WithoutCancel(h.ctx), k8snode.Command{
+	r := h.runner.Run(context.WithoutCancel(h.ctx), runcmd.Command{
 		Argv:    h.hostCommand("10", h.privileged(runnerStartScript(h.runnerStopOwner))),
 		Timeout: runnerStartTimeout,
 	})
@@ -2007,63 +1566,16 @@ func (h *hostReboot) startRunners() {
 	}
 }
 
-// runNode runs the node reboot, or its checks, with this host's node, SSH
-// target and output.
-func (h *hostReboot) runNode() int {
-	opts := h.f.opts.node
-	opts.Host = h.target.host
-	opts.Node = h.target.host
-	opts.SSHTarget = h.f.inv.systemEndpoint(h.target.host)
-	opts.Context = h.f.inv.KubernetesContext
-	opts.Needed = h.f.opts.needed
-	status := h.f.nodeReboot(h.ctx, opts, h.runner)
-	h.out.flush()
-	return status
-}
-
-// rebootNode reboots a Kubernetes node behind its gates. It reports false,
-// without an error, when the node reboot skipped a reboot that was not
-// needed after all.
-func (h *hostReboot) rebootNode() (bool, error) {
-	status := h.runNode()
-	if status == k8snode.StatusRebootUncertain {
-		// The reboot may be queued: an old boot ID can still answer while a
-		// queued shutdown is pending.
-		h.keepRunnersStopped("the node reboot was not seen")
-		return false, fmt.Errorf("the node reboot outcome is unknown (status %d); the host is left as it is", status)
-	}
-	// Any other failed or skipped node reboot queued no reboot, or saw the
-	// new boot; a host still on its old boot gets its runner units back,
-	// after an interrupt too.
-	current := h.readBootID(context.WithoutCancel(h.ctx))
-	if status != 0 {
-		if current == h.bootID {
-			h.startRunners()
-		}
-		return false, fmt.Errorf("the node reboot failed (status %d); the host is left as it is", status)
-	}
-	switch {
-	case current == "":
-		return false, errors.New("cannot read the boot ID after the node reboot")
-	case current == h.bootID && h.f.opts.needed:
-		h.startRunners()
-		return false, nil
-	case current == h.bootID:
-		return false, errors.New("the boot ID did not change; the host did not reboot")
-	}
-	return true, nil
-}
-
-// rebootPlain reboots a host that is not a Kubernetes node and waits for it
-// to come back with a new boot ID.
+// rebootPlain reboots a host and waits for it to come back with a new boot
+// ID.
 func (h *hostReboot) rebootPlain() error {
 	endpoint := h.f.inv.systemEndpoint(h.target.host)
 	h.log("rebooting %s", endpoint)
-	r := h.runner.Run(h.ctx, k8snode.Command{
+	r := h.runner.Run(h.ctx, runcmd.Command{
 		Argv:    h.sshCommand("10", h.privileged("systemctl reboot --no-block")),
 		Timeout: rebootCommandBound,
 	})
-	if r.Status == k8snode.StatusNotStarted {
+	if r.Status == runcmd.StatusNotStarted {
 		h.startRunners()
 		return errStopped
 	}
@@ -2104,7 +1616,7 @@ func (h *hostReboot) rebootPlain() error {
 	}
 
 	h.log("waiting for %s to return", endpoint)
-	limit := time.Duration(h.f.opts.node.SSHTimeoutSeconds) * time.Second
+	limit := time.Duration(h.f.opts.sshTimeoutSeconds) * time.Second
 	clock := waitClock{start: time.Now()}
 	sameBoot := false
 	for {
@@ -2128,10 +1640,10 @@ func (h *hostReboot) rebootPlain() error {
 		// The host answers on its old boot, but the accepted reboot may
 		// still be queued.
 		h.keepRunnersStopped(endpoint + " still runs its old boot")
-		return fmt.Errorf("%s still runs its old boot after %ds; reboot outcome unknown", endpoint, h.f.opts.node.SSHTimeoutSeconds)
+		return fmt.Errorf("%s still runs its old boot after %ds; reboot outcome unknown", endpoint, h.f.opts.sshTimeoutSeconds)
 	}
 	h.keepRunnersStopped(endpoint + " did not return with a new boot ID")
-	return fmt.Errorf("%s did not return with a new boot ID within %ds", endpoint, h.f.opts.node.SSHTimeoutSeconds)
+	return fmt.Errorf("%s did not return with a new boot ID within %ds", endpoint, h.f.opts.sshTimeoutSeconds)
 }
 
 // keepRunnersStopped leaves the stopped runner units stopped after a reboot

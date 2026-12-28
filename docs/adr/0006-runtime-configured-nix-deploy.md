@@ -56,9 +56,7 @@ The required fields are:
 | `serialReadyCommand` | string, optional | Operator-side shell command run after each serial host's switch; `{host}` is replaced by the host name; default empty (no gate) |
 | `serialReadyTimeoutSeconds` | positive integer, optional | Deadline for the post-switch ready gate, including attempts; default `600` |
 | `serialGroups` | list, optional | Further serial groups, each `{ hosts, readyCommand?, readyTimeoutSeconds? }` with the meanings above; `hosts` is a non-empty unique list of known hosts, and a host belongs to at most one group, including the `serialSystemHosts` group (ADR-0008) |
-| `kubernetesNodes` | unique string array, optional | Known hosts that are Kubernetes nodes, each node named like its host; `nixfleet reboot` reboots them behind the node gates and refuses a cluster node missing here (ADR-0010); default `[]` |
-| `kubernetesContext` | string, optional | kubeconfig context of the cluster of `kubernetesNodes`, used for every cluster read and node step of `nixfleet status`, `reboot`, `off` and `on`; default empty (the current context, or no cluster at all when `kubernetesNodes` is empty too) |
-| `kubernetesCorePriorityClass` | string, optional | PriorityClass of the cluster's core services; `nixfleet reboot` reboots nodes holding fewer of its single-Pod workloads first (ADR-0010); a lowercase DNS subdomain; default empty (none count) |
+| `kubernetesNodes`, `kubernetesContext`, `kubernetesCorePriorityClass` | refused | Fields of the Kubernetes node policy removed in 0.39.0 (ADR-0010) |
 | `interactiveHosts` | unique string array, optional | Known hosts people use at the screen; `nixfleet reboot` runs `rebootGuardCommand` on them before their reboot (ADR-0010); default `[]` |
 | `rebootGuardCommand` | string, optional | Read-only command, one line, run on interactive hosts over SSH (locally on this machine); prints `busy`, `block` and `note` findings; required when `interactiveHosts` is not empty |
 | `rebootHookCommand` | string, optional | Command, one line and not blank, run on this machine through `sh` at the events of a `nixfleet reboot` that reboots hosts, to quiet monitoring and announce progress (ADR-0010); leave it out for none |
@@ -97,7 +95,7 @@ interface; whitespace and shell metacharacters are rejected before planning.
   each host's result per phase, prints a summary that also names known hosts
   outside the selected fleet, and exits non-zero if any job failed.
   Preflight-skipped hosts are reported as skipped.
-- Hosts that must not switch together, such as members of a quorum cluster,
+- Hosts that must not switch together, such as redundant DNS servers,
   are listed in `serialSystemHosts`. Fleet mode leaves them out of the
   parallel system batch and switches the selected ones afterwards, one at a
   time in inventory order. After each switch, `serialReadyCommand` (if set)

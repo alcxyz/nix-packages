@@ -9,6 +9,32 @@ with every change to the tool and add an entry here:
 - minor: a new option or a change in what a run does;
 - patch: a fix that keeps the intended behaviour.
 
+Until 1.0.0 an incompatible change raises the minor number, and its entry says
+so.
+
+## 0.39.0 (2026-12-28)
+
+nixfleet no longer handles Kubernetes nodes: the fleet it was written for has
+no cluster any more. An incompatible change.
+
+- `nixfleet off|on` and the `k8s-node-power` command are gone, and with them
+  the package `k8s-node-reboot` (`kreboot`, `koff`, `kon` and the node network
+  audit).
+- `nixfleet reboot` has no node policy and no node options. `--check-only`
+  and `--ssh-timeout` stay, for every host.
+- An inventory with `kubernetesNodes`, `kubernetesContext` or
+  `kubernetesCorePriorityClass` is refused, so an old one cannot turn a gated
+  node reboot into a plain one. Remove the fields only when those hosts are no
+  longer cluster nodes. While they are, stay on 0.38.0: without the fields
+  `reboot --all` would restart them side by side, with no drain and no check
+  of the cluster's storage and databases. `nixfleet triage`, which changes no
+  host, goes on without the inventory.
+- `nixfleet status` has no `node` column, and its `--json` report no `cluster`
+  object and no `node` field.
+- A reboot hook's `NIXFLEET_KIND` is `host` or `self`.
+
+The last version with these is 0.38.0.
+
 ## 0.38.0 (2026-12-28)
 
 An inventory with neither `kubernetesNodes` nor `kubernetesContext` has no

@@ -192,13 +192,6 @@ jobs:
           shellcheck tools/nix-gc-maintenance/nix-gc-maintenance.sh tools/nix-gc-maintenance/test
           bash tools/nix-gc-maintenance/test
 
-      - name: Test the Kubernetes node network audit
-        # The same script contract as checks.k8s-node-network-audit-contract.
-        working-directory: tools/k8s-node-reboot
-        run: |
-          shellcheck scripts/ops/*.sh scripts/checks/*.sh
-          bash scripts/checks/test-k8s-node-network-audit.sh
-
       - name: Validate package hashes
         run: scripts/ci/validate-package-hashes.sh
 

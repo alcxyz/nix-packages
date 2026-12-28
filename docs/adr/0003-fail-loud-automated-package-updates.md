@@ -1,7 +1,7 @@
 # ADR-0003: Fail-Loud Automated Package Updates
 
 **Status:** Accepted
-**Date:** 2026-05-05, updated 2026-11-04 (`credential-approval` exported on all four systems, per ADR-0018); updated 2026-11-06 (`hyprscratch` exported on both Linux systems, per [nix-config #1004](https://git.alc.xyz/alcxyz/nix-config/issues/1004)); updated 2026-12-21 (`hyprscratch` export removed: nix-config builds hyprscratch from its upstream flake since nix-config 067a883c)
+**Date:** 2026-05-05, updated 2026-11-04 (`credential-approval` exported on all four systems, per ADR-0018); updated 2026-11-06 (`hyprscratch` exported on both Linux systems, per [nix-config #1004](https://git.alc.xyz/alcxyz/nix-config/issues/1004)); updated 2026-12-21 (`hyprscratch` export removed: nix-config builds hyprscratch from its upstream flake since nix-config 067a883c); updated 2026-12-28 (`k8s-node-reboot` and its contract removed with the Kubernetes cluster)
 **Amended:** 2026-09-30; 2026-10-28 (the September 2026 follow-through folded into the decision; the platform table updated to the flake's current exports); 2026-11-03 (CI runs cheap checks only; native builds and provider verification run locally); 2026-11-10 (the fetch rule names what it covers, the fetch-only helper disables import from derivation, the provider contract states its limit)
 **History:** [replaced text](archive/0003-fail-loud-automated-package-updates-history.md)
 **Applies to:** `.forgejo/workflows/`, `scripts/update-packages/`, `scripts/forgejo/`, `scripts/ci/`
@@ -69,8 +69,7 @@ CI runs cheap checks only, on the shared runners. CI must:
 - reject empty SRI hashes such as `hash = "sha256-";`
 - test every Go tool module present under `tools/`
 - run the script contracts directly, including the ones the flake also
-  exposes as checks (`nix-gc-maintenance-contract`,
-  `k8s-node-network-audit-contract`)
+  exposes as checks (`nix-gc-maintenance-contract`)
 - evaluate every advertised package derivation on all four systems on every
   validation run, failing with the original diagnostic when any exported
   derivation cannot evaluate, including on non-native systems
@@ -176,7 +175,7 @@ The flake explicitly exports the following combinations. "All four" means
 
 | Packages | Exported systems |
 |----------|------------------|
-| `claude-code`, `codex-app-server`, `codex-cli`, `credential-approval`, `deck`, `desk`, `forge-mirror`, `forgejo-deploy-key`, `gh-app`, `gh-app-gh`, `git-identity-guard`, `k8s-node-reboot`, `kdash`, `nix-deploy`, `nix-gc-maintenance`, `nixfleet`, `revkit`, `workmux` | All four |
+| `claude-code`, `codex-app-server`, `codex-cli`, `credential-approval`, `deck`, `desk`, `forge-mirror`, `forgejo-deploy-key`, `gh-app`, `gh-app-gh`, `git-identity-guard`, `kdash`, `nix-deploy`, `nix-gc-maintenance`, `nixfleet`, `revkit`, `workmux` | All four |
 | `devlog`, `forgejo-runner-cancellation`, `forgejo-runner-orphan-check`, `ndrop`, `openzfs_7_1`, `openzfs_7_3`, `stash`, `zfs-auto-unlock` | Both Linux systems |
 | `herdr` | Both Linux systems, `aarch64-darwin` |
 | `ghostty` | Both Darwin systems |

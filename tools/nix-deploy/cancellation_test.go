@@ -5,7 +5,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -50,41 +49,6 @@ func TestBlockedPromptsObserveCancellation(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestRebootMarkCleanupOutlivesCancellation(t *testing.T) {
-	bin := t.TempDir()
-	log := filepath.Join(bin, "calls")
-	os.WriteFile(filepath.Join(bin, "hostname"), []byte("#!/bin/sh\necho controller\n"), 0700)
-	os.WriteFile(filepath.Join(bin, "kubectl"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$CLEANUP_LOG\"\n"), 0700)
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	t.Setenv("CLEANUP_LOG", log)
-	status, _, err := openStatusCheck(writeInventory(t, nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	previous := runContext
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	runContext = ctx
-	defer func() { runContext = previous }()
-	for name, client := range map[string]*statusCheck{
-		"inspection": status,
-		"reboot":     makeStatusCheck(status.inv, status.self, "", status.connectTimeout),
-	} {
-		if _, _, code := client.run(time.Second, "kubectl", "get", "nodes"); code == 0 {
-			t.Fatal("ordinary inspection ran after cancellation")
-		}
-		f := newFleetReboot(client.inv, client.self, rebootOptions{}, client)
-		f.marked = []string{"node"}
-		f.out = io.Discard
-		f.clearMarks()
-		calls, err := os.ReadFile(log)
-		if err != nil || !strings.Contains(string(calls), "taint nodes node") || len(f.marked) != 0 {
-			t.Fatalf("%s mark cleanup refused: %q %v %v", name, calls, err, f.marked)
-		}
-	}
-
 }
 
 func TestTriageInterruptDoesNotCancelFinishedController(t *testing.T) {

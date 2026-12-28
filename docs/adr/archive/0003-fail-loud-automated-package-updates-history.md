@@ -552,3 +552,15 @@ The Decision's CI rules read, in place of the current text:
   `scripts/ci/check-no-ci-builds.sh` scans the workflows and every non-test
   script under `scripts/`, including helpers reached only through `source`;
 
+## Text replaced on 2026-12-28: the Kubernetes node package
+
+The Decision's CI rules read, in place of the current text:
+
+- run the script contracts directly, including the ones the flake also
+  exposes as checks (`nix-gc-maintenance-contract`,
+  `k8s-node-network-audit-contract`)
+
+The export table listed `k8s-node-reboot` among the packages exported on all
+four systems. The package and its network audit went with the Kubernetes
+cluster. The audit script and its check move to nix-config with
+[nix-config #1246](https://git.alc.xyz/alcxyz/nix-config/pulls/1246).

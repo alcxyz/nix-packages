@@ -9,8 +9,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-
-	"nix-deploy/k8snode"
 )
 
 // inventory is schema version 1 of the deploy inventory (ADR-0006).
@@ -29,17 +27,6 @@ type inventory struct {
 	SystemActivationModes map[string]string
 	HostColors            map[string]string
 	SerialGroups          []*serialGroup
-	// KubernetesNodes are the hosts that are Kubernetes nodes, each named
-	// like its host; nixfleet reboot gives them the node gates (ADR-0010).
-	KubernetesNodes []string
-	// KubernetesContext is the kubeconfig context of their cluster; empty
-	// uses the current context, or says that there is no cluster when
-	// KubernetesNodes is empty too.
-	KubernetesContext string
-	// KubernetesCorePriorityClass marks the cluster's core services: nixfleet
-	// reboot counts their single-instance Pods per node and reboots nodes
-	// that hold fewer of them first. Empty counts none.
-	KubernetesCorePriorityClass string
 	// InteractiveHosts are hosts people use at the screen; nixfleet reboot
 	// runs RebootGuardCommand on them before their reboot (ADR-0010).
 	InteractiveHosts   []string
@@ -71,9 +58,6 @@ var (
 	safeName     = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 	safeEndpoint = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9.-]*$`)
 	validColor   = regexp.MustCompile(`^[0-9]{1,3};[0-9]{1,3};[0-9]{1,3}$`)
-	// kubernetesName is a lowercase DNS subdomain, the form of most
-	// Kubernetes object names.
-	kubernetesName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$`)
 )
 
 var (
@@ -92,6 +76,14 @@ func parseInventory(data []byte) (*inventory, error) {
 	}
 	if version != "1" {
 		return nil, fmt.Errorf("unsupported inventory schemaVersion '%s' (expected 1)", version)
+	}
+	// Earlier versions put these hosts behind the gates of a Kubernetes
+	// cluster; an inventory that still asks for them must not lose them
+	// silently.
+	for _, name := range []string{"kubernetesNodes", "kubernetesContext", "kubernetesCorePriorityClass"} {
+		if _, present := fields[name]; present {
+			return nil, fmt.Errorf("the inventory has %s, but nixfleet no longer handles Kubernetes nodes (since 0.39.0); remove it only when no host is a cluster node any more, and use 0.38.0 until then", name)
+		}
 	}
 	inv, ok := validateInventory(fields)
 	if !ok {
@@ -192,13 +184,6 @@ func validateInventory(fields map[string]json.RawMessage) (*inventory, bool) {
 		check(valid)
 	}
 
-	if raw, present := fields["kubernetesNodes"]; present {
-		inv.KubernetesNodes, valid = knownList(raw, known)
-		check(valid)
-	}
-	if raw, present := fields["kubernetesContext"]; present {
-		check(json.Unmarshal(raw, &inv.KubernetesContext) == nil && isString(raw) && k8snode.ValidContext(inv.KubernetesContext))
-	}
 	if raw, present := fields["interactiveHosts"]; present {
 		inv.InteractiveHosts, valid = knownList(raw, known)
 		check(valid)
@@ -217,10 +202,6 @@ func validateInventory(fields map[string]json.RawMessage) (*inventory, bool) {
 		text := strings.TrimSpace(string(raw))
 		check(text == "true" || text == "false")
 		inv.BootCheck = text == "true"
-	}
-	if raw, present := fields["kubernetesCorePriorityClass"]; present {
-		name := &inv.KubernetesCorePriorityClass
-		check(json.Unmarshal(raw, name) == nil && isString(raw) && len(*name) <= 253 && kubernetesName.MatchString(*name))
 	}
 
 	// serialSystemHosts, serialReadyCommand and serialReadyTimeoutSeconds
@@ -477,16 +458,6 @@ func (inv *inventory) fleet(self string) []string {
 
 func (inv *inventory) isInteractive(host string) bool {
 	return contains(inv.InteractiveHosts, host)
-}
-
-func (inv *inventory) isKubernetesNode(host string) bool {
-	return contains(inv.KubernetesNodes, host)
-}
-
-// hasCluster reports whether the inventory names a Kubernetes cluster, by its
-// nodes or its context. Without one nothing asks kubectl.
-func (inv *inventory) hasCluster() bool {
-	return len(inv.KubernetesNodes) > 0 || inv.KubernetesContext != ""
 }
 
 // group returns the serial group host belongs to, or nil.

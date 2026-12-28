@@ -175,7 +175,7 @@ printf '%s\n' "$processes" | awk '
  $2 !~ /(^|\/)(awk|gawk|mawk|ps)$/ &&
  ($0 ~ /(nixos-rebuild|darwin-rebuild|switch-to-configuration|\/activate([[:space:]]|$))/ ||
   $0 ~ /flock.*nixfleet-reboot-runners/ ||
-  $0 ~ /(systemctl[[:space:]]+(reboot|poweroff|halt|kexec)|nixfleet[[:space:]]+reboot|k8s-node-power[[:space:]]+(reboot|off)|ssh.*nixfleet-reboot-runners)/) { busy=1 }
+  $0 ~ /(systemctl[[:space:]]+(reboot|poweroff|halt|kexec)|nixfleet[[:space:]]+reboot|ssh.*nixfleet-reboot-runners)/) { busy=1 }
  END { if (busy) exit 0; if (!NR || invalid) exit 2; exit 1 }
 ' || scan_status=$?
 case "$scan_status" in 0) echo busy; exit 0;; 1) ;; *) exit 1;; esac

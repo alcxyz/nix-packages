@@ -2,10 +2,9 @@
 // its deploy subcommand switches NixOS, nix-darwin and Home Manager
 // configurations from a flake, for one host or the fleet (ADR-0006,
 // ADR-0008); reboot reboots hosts of the fleet by policy and constraint
-// group (ADR-0010); off and on power-cycle a Kubernetes node behind the
-// cluster gates; status reads what each host runs; triage writes the context
-// of a recorded run and launches the operator's agent on it (ADR-0016). Installed as deploy or
-// k8s-node-power, it is that command.
+// group (ADR-0010); status reads what each host runs; triage writes the
+// context of a recorded run and launches the operator's agent on it
+// (ADR-0016). Installed as deploy or runners, it is that command.
 package main
 
 import (
@@ -93,7 +92,6 @@ type deployer struct {
 
 const nixfleetUsage = `Usage: nixfleet deploy [OPTIONS] [<host> | --all]
        nixfleet reboot [OPTIONS] [--all | <host>...]
-       nixfleet off|on [OPTIONS] <host>
        nixfleet status [--config FILE] [--all | <host>...] [--json FILE]
        nixfleet runners [status | restart | resume] [OPTIONS] [--all | <host>...]
        nixfleet reservations [list | release ID] [--config FILE] [--confirm-stopped]
@@ -104,19 +102,11 @@ Subcommands:
            Manager configurations of one host or the fleet. The same as the
            deploy command; see nixfleet deploy --help.
   reboot   Reboot hosts of the fleet, each under the policies the inventory
-           gives it: a Kubernetes node behind the cluster, storage, database
-           and self-fence gates, serial group members behind their ready
-           command, runner hosts after their jobs. Constraint groups run
-           concurrently. With --needed, only hosts that need it; see
-           nixfleet reboot --help. k8s-node-power reboot reboots one node.
-  off      Power off a Kubernetes node behind the same gates, leaving it
-           cordoned.
-  on       Wait for a node to return, uncordon it and let the cluster settle.
-           off and on are the k8s-node-power command; see nixfleet off
-           --help.
+           gives it: serial group members behind their ready command, runner
+           hosts after their jobs. Constraint groups run concurrently. With
+           --needed, only hosts that need it; see nixfleet reboot --help.
   status   Read, without changing anything, what each host booted and runs,
-           whether it needs a reboot, its Kubernetes cordon state and its CI
-           runner units; see nixfleet status --help.
+           whether it needs a reboot and its CI runner units; see nixfleet status --help.
   runners  List CI runner units with their stopped reasons and restart flags;
            restart older definitions once running jobs finish, or resume only
            units recorded as stopped by a reboot run. See runners --help.
@@ -131,8 +121,8 @@ Options:
   -h, --help   Show this help.
   --version    Print the version.
 
-Installed as deploy, k8s-node-power or runners, this program is that
-command; runners is nixfleet runners.
+Installed as deploy or runners, this program is that command; runners is
+nixfleet runners.
 `
 
 // Interactive triage is the last controller action and owns terminal signals.
@@ -174,16 +164,13 @@ func controllerSignals(ctx context.Context, cancel context.CancelFunc) func() {
 	}
 }
 
-// dispatch runs the command the program was invoked as: deploy and
-// k8s-node-power keep their own command lines, runners is nixfleet runners,
-// and any other name is
-// nixfleet, whose first argument names the subcommand.
+// dispatch runs the command the program was invoked as: deploy keeps its own
+// command line, runners is nixfleet runners, and any other name is nixfleet,
+// whose first argument names the subcommand.
 func dispatch(name string, args []string) int {
 	switch name {
 	case "deploy":
 		return runDeploy(args)
-	case "k8s-node-power":
-		return runPower(name, args)
 	case "runners":
 		return runRunners(name, args)
 	}
@@ -202,8 +189,6 @@ func dispatch(name string, args []string) int {
 		return runDeploy(args[1:])
 	case "reboot":
 		return runReboot(args[1:])
-	case "off", "on":
-		return runPower("nixfleet", args)
 	case "status":
 		return runStatus(args[1:])
 	case "reservations":
