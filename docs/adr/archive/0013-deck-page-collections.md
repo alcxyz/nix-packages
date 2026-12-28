@@ -1,9 +1,9 @@
 # ADR-0013: Operator-authored page collections in Deck
 
-**Status:** Accepted
+**Status:** Retired on 2026-12-28: another service shows the pages now, and deck serves none
 **Date:** 2026-10-22
 **Amended:** 2026-10-24 (content from Git, pages-only mode), 2026-10-25 (shared colour scheme assets), 2026-10-25 (shared design stylesheet), 2026-10-26 (JSON data assets), 2026-11-04 (pinned pages), 2026-11-07 (overview, live tiles and the shell, [#786](https://git.alc.xyz/alcxyz/nix-packages/issues/786)), 2026-11-10 (tool links and the Pages menu, [#691](https://git.alc.xyz/alcxyz/nix-packages/issues/691)), 2026-11-10 (live status read on the server, counts and alerts, [#816](https://git.alc.xyz/alcxyz/nix-packages/issues/816))
-**History:** [replaced text](archive/0013-deck-page-collections-history.md)
+**History:** [replaced text](0013-deck-page-collections-history.md)
 **Applies to:** `tools/deck/`
 
 ## Context
@@ -14,7 +14,7 @@ operator and may be private, while Deck is reusable public tooling. Tracked in
 [#626](https://git.alc.xyz/alcxyz/nix-packages/issues/626).
 
 The thread dashboard has to run beside T3
-([ADR-0012](0012-deck-t3-thread-dashboard.md)), so collections served by the
+([ADR-0012](../0012-deck-t3-thread-dashboard.md)), so collections served by the
 same process from a directory on that host would be reachable only while that
 one workstation is up, with the host's backup as their only copy and no
 history of edits. The collections hold worksheets and proposals that outlive a
@@ -56,7 +56,7 @@ extensions (the README lists them). Metadata supplies its title, date and summar
 publishes bundles through the filesystem; there is no upload or editing API.
 
 All collection routes and assets use the existing token verification and
-response headers from [ADR-0012](0012-deck-t3-thread-dashboard.md). The content
+response headers from [ADR-0012](../0012-deck-t3-thread-dashboard.md). The content
 security policy stays unchanged: JavaScript and CSS use local files rather
 than inline code or external dependencies. Bundles are trusted application
 content authored or reviewed by the operator.

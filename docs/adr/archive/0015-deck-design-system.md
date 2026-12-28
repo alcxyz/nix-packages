@@ -1,8 +1,8 @@
 # ADR-0015: One design for deck's views and page bundles, chosen by purpose
 
-**Status:** Accepted
+**Status:** Retired on 2026-12-28: deck kept only the approval pages, which have a small stylesheet of their own
 **Date:** 2026-10-25, updated 2026-11-07 (the shell, live tiles and the canvas, per [#786](https://git.alc.xyz/alcxyz/nix-packages/issues/786)), 2026-11-10 (tool links and the Pages menu in the shell, per [#691](https://git.alc.xyz/alcxyz/nix-packages/issues/691)), 2026-11-10 (server-rendered tiles and the danger count, per [#816](https://git.alc.xyz/alcxyz/nix-packages/issues/816))
-**History:** [replaced text](archive/0015-deck-design-system-history.md)
+**History:** [replaced text](0015-deck-design-system-history.md)
 **Applies to:** `tools/deck/web/`, page bundles served by deck
 
 ## Context

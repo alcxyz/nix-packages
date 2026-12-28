@@ -5,7 +5,7 @@
 }:
 buildGoModule (finalAttrs: {
   pname = "deck";
-  version = "0.16.1";
+  version = "0.17.0";
 
   src = ./.;
 
@@ -29,7 +29,7 @@ buildGoModule (finalAttrs: {
   # The T3 adapter commands and the model clients (claude, codex) come from
   # the consumer, which configures their paths or PATH.
   meta = {
-    description = "Operator dashboard and interactive page collections";
+    description = "T3 thread reports and credential approvals";
     mainProgram = "deck";
     platforms = lib.platforms.unix;
   };

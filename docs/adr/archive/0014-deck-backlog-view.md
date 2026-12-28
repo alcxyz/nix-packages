@@ -1,6 +1,6 @@
 # ADR-0014: deck's backlog view, a live backlog overview
 
-**Status:** Accepted
+**Status:** Retired on 2026-12-28: the view was removed from deck. A backlog overview is still made on request by the skill
 **Date:** 2026-10-24, updated 2026-11-04 (linked items, the role a host may choose)
 **Applies to:** `tools/deck/`, `tools/gh-app/`
 
@@ -10,7 +10,7 @@ The backlog overview skill (its ADR is in a private repository) builds a
 triage page of open issues and pull requests on request: `backlog-inventory`
 computes the facts, `light` readers judge the issues the facts cannot decide,
 and a renderer draws a snapshot inside the thread that asked. Like the thread
-overview before [ADR-0012](0012-deck-t3-thread-dashboard.md), each look costs
+overview before [ADR-0012](../0012-deck-t3-thread-dashboard.md), each look costs
 minutes and several agent runs, re-reads issues that did not change and cannot
 be kept open. Most of the backlog is the agent account hugin's issues and pull
 requests, so a live view is in effect a consolidated view of hugin's work.

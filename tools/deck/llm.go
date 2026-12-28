@@ -19,41 +19,29 @@ import (
 // summaryRole is the default agent role for automatic summaries.
 const summaryRole = "light"
 
-// loadSummaryRoles resolves the configured roles through the same no-tools
-// filter. An unavailable default disables automatic summaries only.
-func loadSummaryRoles(path string, cfg ThreadsConfig, log *slog.Logger) (map[string][]ModelConfig, error) {
-	models := map[string][]ModelConfig{}
-	var defaultErr error
-	for _, name := range cfg.SummaryRoles {
-		role, err := loadRole(path, name)
-		var skipped []string
-		if err == nil {
-			models[name], skipped = summaryModels(role)
-			if len(models[name]) == 0 {
-				err = fmt.Errorf("no entry of roles.%s can run without tools (%s)", name, strings.Join(skipped, "; "))
-			}
-		}
-		if err != nil {
-			delete(models, name)
-			log.Warn("role skipped for summaries", "role", name, "err", err.Error())
-			if name == cfg.SummaryRole {
-				defaultErr = err
-			}
-			continue
-		}
-		var labels []string
-		for _, m := range models[name] {
-			labels = append(labels, m.label())
-		}
-		// Skipped entries are expected (Codex cannot run without tools), so
-		// they join this line instead of warning on every start.
-		attrs := []any{"role", name, "models", strings.Join(labels, ", ")}
-		if len(skipped) > 0 {
-			attrs = append(attrs, "skipped", strings.Join(skipped, "; "))
-		}
-		log.Info("summary models", attrs...)
+// loadSummaryModels resolves the role that makes the summaries, through the same
+// no-tools interface that every model of it runs with.
+func loadSummaryModels(path, name string, log *slog.Logger) ([]ModelConfig, error) {
+	role, err := loadRole(path, name)
+	if err != nil {
+		return nil, err
 	}
-	return models, defaultErr
+	models, skipped := summaryModels(role)
+	if len(models) == 0 {
+		return nil, fmt.Errorf("no entry of roles.%s can run without tools (%s)", name, strings.Join(skipped, "; "))
+	}
+	var labels []string
+	for _, m := range models {
+		labels = append(labels, m.label())
+	}
+	// Skipped entries are expected (Codex cannot run without tools), so they
+	// join this line instead of warning on every start.
+	attrs := []any{"role", name, "models", strings.Join(labels, ", ")}
+	if len(skipped) > 0 {
+		attrs = append(attrs, "skipped", strings.Join(skipped, "; "))
+	}
+	log.Info("summary models", attrs...)
+	return models, nil
 }
 
 // ModelConfig is one entry of the shared LLM config's roles table, the same

@@ -1,4 +1,4 @@
-**History of** [ADR-0015](../0015-deck-design-system.md): text replaced on 2026-11-10.
+**History of** [ADR-0015](0015-deck-design-system.md): text replaced on 2026-11-10.
 
 # ADR-0015: One design for deck's views and page bundles, chosen by purpose
 

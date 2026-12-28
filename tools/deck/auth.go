@@ -22,7 +22,6 @@ type Authenticator struct {
 	issuer           string
 	clientID         string
 	groups           []string
-	readOnlyGroups   []string
 	client           *http.Client
 	log              *slog.Logger
 	discoveryTimeout time.Duration
@@ -41,8 +40,7 @@ func newAuthenticator(cfg AuthConfig, client *http.Client, log *slog.Logger) *Au
 	return &Authenticator{
 		issuer:           cfg.Issuer,
 		clientID:         cfg.ClientID,
-		groups:           cfg.fullAccessGroups(),
-		readOnlyGroups:   cfg.ReadOnlyGroups,
+		groups:           cfg.allGroups(),
 		client:           client,
 		log:              log,
 		discoveryTimeout: 10 * time.Second,
@@ -126,15 +124,13 @@ type authResult int
 
 const (
 	authOK authResult = iota
-	authReadOnly
 	authMissing
 	authInvalid
 	authForbidden
 	authUnavailable
 )
 
-// check verifies a request's bearer token. A token with a full-access group
-// gives authOK; one with only a read-only group gives authReadOnly.
+// check verifies a request's bearer token, which must name an allowed group.
 func (a *Authenticator) check(r *http.Request) (authResult, string) {
 	h := r.Header.Get("Authorization")
 	token, ok := strings.CutPrefix(h, "Bearer ")
@@ -167,9 +163,6 @@ func (a *Authenticator) check(r *http.Request) (authResult, string) {
 	if hasAnyGroup(claims.Groups, a.groups) {
 		return authOK, idToken.Subject
 	}
-	if hasAnyGroup(claims.Groups, a.readOnlyGroups) {
-		return authReadOnly, idToken.Subject
-	}
 	return authForbidden, idToken.Subject
 }
 
@@ -183,13 +176,6 @@ func requireAuth(a *Authenticator, log *slog.Logger, next http.Handler) http.Han
 		res, _ := a.check(r)
 		switch res {
 		case authOK:
-			next.ServeHTTP(w, r)
-		case authReadOnly:
-			if r.Method != http.MethodGet && r.Method != http.MethodHead {
-				log.Info("request refused: read-only access", "path", r.URL.Path, "method", r.Method)
-				http.Error(w, "forbidden", http.StatusForbidden)
-				return
-			}
 			next.ServeHTTP(w, r)
 		case authForbidden:
 			log.Info("request refused: missing group", "path", r.URL.Path)

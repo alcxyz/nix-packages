@@ -156,18 +156,11 @@ func TestAuthGroups(t *testing.T) {
 		{"group only, non-member", AuthConfig{Group: "admins"}, "GET", []string{"other"}, http.StatusForbidden},
 		{"groups list, second group POST", AuthConfig{Groups: []string{"admins", "ops"}}, "POST", []string{"ops"}, http.StatusTeapot},
 		{"group and groups both count", AuthConfig{Group: "admins", Groups: []string{"ops"}}, "POST", []string{"admins"}, http.StatusTeapot},
-		{"read-only GET", AuthConfig{Groups: []string{"admins"}, ReadOnlyGroups: []string{"viewers"}}, "GET", []string{"viewers"}, http.StatusTeapot},
-		{"read-only HEAD", AuthConfig{Groups: []string{"admins"}, ReadOnlyGroups: []string{"viewers"}}, "HEAD", []string{"viewers"}, http.StatusTeapot},
-		{"read-only POST", AuthConfig{Groups: []string{"admins"}, ReadOnlyGroups: []string{"viewers"}}, "POST", []string{"viewers"}, http.StatusForbidden},
-		{"read-only PUT", AuthConfig{Groups: []string{"admins"}, ReadOnlyGroups: []string{"viewers"}}, "PUT", []string{"viewers"}, http.StatusForbidden},
-		{"read-only groups alone", AuthConfig{ReadOnlyGroups: []string{"viewers"}}, "GET", []string{"viewers"}, http.StatusTeapot},
-		{"full and read-only POST", AuthConfig{Groups: []string{"admins"}, ReadOnlyGroups: []string{"viewers"}}, "POST", []string{"viewers", "admins"}, http.StatusTeapot},
-		{"no matching group", AuthConfig{Groups: []string{"admins"}, ReadOnlyGroups: []string{"viewers"}}, "GET", []string{"other"}, http.StatusForbidden},
 	}
 	for _, c := range cases {
 		c.cfg.Issuer, c.cfg.ClientID = ti.srv.URL, "deck-client"
 		h := requireAuth(newAuthenticator(c.cfg, ti.srv.Client(), quietLog()), quietLog(), ok)
-		req := httptest.NewRequest(c.method, "/threads/actions/ack", nil)
+		req := httptest.NewRequest(c.method, "/consent/x/approve", nil)
 		req.Header.Set("Authorization", "Bearer "+token(c.groups...))
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -185,12 +178,9 @@ func TestValidateAuthGroups(t *testing.T) {
 	}{
 		{"group", AuthConfig{Group: "admins"}, true},
 		{"groups", AuthConfig{Groups: []string{"admins", "ops"}}, true},
-		{"read-only groups", AuthConfig{ReadOnlyGroups: []string{"viewers"}}, true},
-		{"all", AuthConfig{Group: "admins", Groups: []string{"ops"}, ReadOnlyGroups: []string{"viewers"}}, true},
 		{"none", AuthConfig{}, false},
-		{"empty lists", AuthConfig{Groups: []string{}, ReadOnlyGroups: []string{}}, false},
+		{"empty lists", AuthConfig{Groups: []string{}}, false},
 		{"empty name", AuthConfig{Groups: []string{""}}, false},
-		{"empty read-only name", AuthConfig{Group: "admins", ReadOnlyGroups: []string{""}}, false},
 	}
 	for _, c := range cases {
 		c.auth.Issuer, c.auth.ClientID = "https://id.example.com", "deck"
@@ -208,11 +198,8 @@ func TestLoadConfigGroups(t *testing.T) {
 issuer = "https://id.example.com"
 clientID = "deck"
 groups = ["admins", "ops"]
-readOnlyGroups = ["viewers"]
-[[threads.instance]]
-name = "main"
-db = "/var/lib/example/state.sqlite"
-webURL = "https://t3.example.com"
+[consent]
+spoolDir = "/run/example/consent"
 `
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
@@ -221,7 +208,7 @@ webURL = "https://t3.example.com"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(cfg.Auth.Groups, []string{"admins", "ops"}) || !reflect.DeepEqual(cfg.Auth.ReadOnlyGroups, []string{"viewers"}) {
+	if !reflect.DeepEqual(cfg.Auth.Groups, []string{"admins", "ops"}) {
 		t.Fatalf("auth: %+v", cfg.Auth)
 	}
 	if err := cfg.validateAuth(false); err != nil {
@@ -396,7 +383,7 @@ func TestSameOrigin(t *testing.T) {
 		{"POST", "https://deck.example.com", http.StatusTeapot},
 	}
 	for _, c := range cases {
-		req := httptest.NewRequest(c.method, "/threads/actions/ack", nil)
+		req := httptest.NewRequest(c.method, "/consent/x/approve", nil)
 		if c.origin != "" {
 			req.Header.Set("Origin", c.origin)
 		}

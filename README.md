@@ -37,7 +37,7 @@ Internal tools built from source, tracked in this repo.
 
 | Tool | Description | Platforms |
 |------|-------------|-----------|
-| [deck](tools/deck/README.md) | T3 thread dashboard and operator-authored interactive page collections; `deck-image` is its pages-only container image | all (`deck-image`: Linux) |
+| [deck](tools/deck/README.md) | Reports T3 threads to the service that shows them, and relays credential approvals to a passkey | all |
 | [desk](tools/desk/README.md) | Starts and ends a remote-desk session on a host in one step: SSH tunnel (LAN name first), `remote-desk on`, VNC viewer, `remote-desk off` | all |
 | [credential-approval](tools/credential-approval/README.md) | Waits for a pinned passkey to approve one credential request, relayed through a page such as deck | all |
 | [forgejo-deploy-key](tools/forgejo-deploy-key/README.md) | Creates a write deploy key for one Forgejo repository and stores its private half straight into a new SOPS file | all |

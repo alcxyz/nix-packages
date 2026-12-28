@@ -31,9 +31,9 @@ func TestRefreshBuildsReportAndProbes(t *testing.T) {
 
 	d.mu.Lock()
 	f := d.facts["main"]
-	if f.err != "" || f.grouped == nil || len(f.inventory.Threads) != 5 || !f.asOf.Equal(testClock) {
+	if f.grouped == nil || len(f.inventory.Threads) != 5 || !f.readAt.Equal(testClock) {
 		d.mu.Unlock()
-		t.Fatalf("facts: err %q grouped %v", f.err, f.grouped != nil)
+		t.Fatalf("facts: grouped %v", f.grouped != nil)
 	}
 	d.mu.Unlock()
 
@@ -227,7 +227,7 @@ func TestSummarizeStoresAndKeepsOldOnInvalid(t *testing.T) {
 	d.mu.Lock()
 	_, thread, st, _ := d.findThreadLocked("main/thread-a1")
 	d.mu.Unlock()
-	if err := d.summarizeThread(context.Background(), in, thread, st, ""); err != nil {
+	if err := d.summarizeThread(context.Background(), in, thread, st); err != nil {
 		t.Fatal(err)
 	}
 	e, ok := d.cache.get("main/thread-a1")
@@ -239,14 +239,17 @@ func TestSummarizeStoresAndKeepsOldOnInvalid(t *testing.T) {
 	}
 
 	// Invalid output keeps the summary and records the error against the
-	// revision, so the thread is not retried until it changes. The same
-	// revision is summarised again only by hand.
+	// revision, so the thread is not retried until it changes.
 	answer = `{"progressPct": 10}`
-	if err := d.summarizeThread(context.Background(), in, thread, st, summaryRole); err == nil {
+	zero := 0
+	d.cfg.Threads.SummaryIntervalMinutes = &zero
+	changed := thread
+	changed.Bucket, changed.SettledAt = "recently-settled", "2026-10-20T11:00:00Z"
+	if err := d.summarizeThread(context.Background(), in, changed, st); err == nil {
 		t.Fatal("invalid output was accepted")
 	}
 	e2, _ := d.cache.get("main/thread-a1")
-	if e2.Summary == nil || e2.Summary.Goal != e.Summary.Goal || e2.Error == "" || e2.AttemptBasis != e.Basis {
+	if e2.Summary == nil || e2.Summary.Goal != e.Summary.Goal || e2.Error == "" || e2.AttemptBasis != basisOf(e.Basis.Revision, changed) {
 		t.Fatalf("after invalid output: %+v", e2)
 	}
 
@@ -273,26 +276,6 @@ func TestSummarizeSkipsEmptyThread(t *testing.T) {
 	}
 }
 
-func TestRequestSummaryQueuesFirst(t *testing.T) {
-	d, _ := newTestDeck(t)
-	refreshAndProbe(d, d.cfg.Threads.Instances[0])
-	d.mu.Lock()
-	d.queue = []string{"main/thread-b2", "main/thread-c3"}
-	d.mu.Unlock()
-	if err := d.requestSummary("main", "thread-c3", summaryRole); err != nil {
-		t.Fatal(err)
-	}
-	if err := d.requestSummary("main", "nope", summaryRole); err == nil {
-		t.Fatal("an unknown thread was queued")
-	}
-	d.schedule()
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.queue[0] != "main/thread-c3" || d.manual["main/thread-c3"] == "" {
-		t.Fatalf("queue %v", d.queue)
-	}
-}
-
 func TestFactsErrorKeepsLastGood(t *testing.T) {
 	d, _ := newTestDeck(t)
 	in := d.cfg.Threads.Instances[0]
@@ -300,9 +283,10 @@ func TestFactsErrorKeepsLastGood(t *testing.T) {
 	t.Setenv("DECK_FAIL", "1")
 	d.now = func() time.Time { return testClock.Add(time.Minute) }
 	refreshAndProbe(d, in)
-	v := d.view()
-	if v.Instances[0].Err == "" || !v.Instances[0].AsOf.Equal(testClock) || len(v.Sections) == 0 {
-		t.Fatalf("view after a failed refresh: %+v", v.Instances[0])
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if f := d.facts["main"]; !f.readAt.Equal(testClock) || f.grouped == nil {
+		t.Fatalf("facts after a failed refresh were read at %v", f.readAt)
 	}
 }
 
@@ -317,15 +301,32 @@ func TestNoRoleQueuesNothing(t *testing.T) {
 	if n != 0 {
 		t.Fatalf("queued %d threads without a model role", n)
 	}
-	if err := d.requestSummary("main", "thread-a1", summaryRole); err == nil {
-		t.Fatal("a refresh was accepted without a model role")
+}
+
+// rowOf returns the row of a thread in the last grouping.
+func rowOf(t *testing.T, d *Deck, id string) RowView {
+	t.Helper()
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	in := d.cfg.Threads.Instances[0]
+	f := d.facts[in.Name]
+	for _, sec := range f.grouped.Sections {
+		for _, gr := range sec.Threads {
+			if gr.ThreadID == id {
+				return d.rowLocked(in, "", gr, f.status[id], f.summaries)
+			}
+		}
 	}
+	t.Fatalf("no row for %s", id)
+	return RowView{}
 }
 
 // thread returns a thread of the published facts.
 func thread(t *testing.T, d *Deck, id string) InventoryThread {
 	t.Helper()
-	got, ok := d.thread("main", id)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	_, got, _, ok := d.findThreadLocked(cacheKey("main", id))
 	if !ok {
 		t.Fatalf("no thread %s", id)
 	}
@@ -349,7 +350,7 @@ func TestSettlingInvalidatesSummary(t *testing.T) {
 	d.mu.Lock()
 	_, a1, st, _ := d.findThreadLocked("main/thread-a1")
 	d.mu.Unlock()
-	if err := d.summarizeThread(context.Background(), in, a1, st, ""); err != nil {
+	if err := d.summarizeThread(context.Background(), in, a1, st); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(strings.Join(candidateKeys(d), ","), "thread-a1") {
@@ -366,7 +367,7 @@ func TestSettlingInvalidatesSummary(t *testing.T) {
 		t.Fatal("settling did not invalidate the summary")
 	}
 	settled := thread(t, d, "thread-a1")
-	if err := d.summarizeThread(context.Background(), in, settled, st, ""); err != nil {
+	if err := d.summarizeThread(context.Background(), in, settled, st); err != nil {
 		t.Fatal(err)
 	}
 	e, _ := d.cache.get("main/thread-a1")
@@ -422,8 +423,8 @@ exec sed "s/\"unsettled\": 4/\"unsettled\": $n/" "`+fixture+`"
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	f := d.facts["main"]
-	if f.grouped.Summary.Unsettled != 2 || !f.asOf.Equal(testClock.Add(time.Minute)) {
-		t.Fatalf("published grouping %d at %v; the later refresh must win", f.grouped.Summary.Unsettled, f.asOf)
+	if f.grouped.Summary.Unsettled != 2 || !f.readAt.Equal(testClock.Add(time.Minute)) {
+		t.Fatalf("published grouping %d at %v; the later refresh must win", f.grouped.Summary.Unsettled, f.readAt)
 	}
 }
 
@@ -433,12 +434,13 @@ func TestFailedGroupingKeepsFactsTogether(t *testing.T) {
 	refreshAndProbe(d, in)
 	d.cmds.cfg.Group = writeScript(t, t.TempDir(), "group", "echo broken >&2\nexit 65\n")
 	d.now = func() time.Time { return testClock.Add(time.Minute) }
-	refreshAndProbe(d, in)
+	if err := d.refreshFacts(context.Background(), in, 0); err == nil || !strings.Contains(err.Error(), "broken") {
+		t.Fatalf("a failed grouping gave the error %v", err)
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	f := d.facts["main"]
-	if !f.asOf.Equal(testClock) || f.grouped == nil || f.err == "" || !strings.Contains(f.err, "broken") {
-		t.Fatalf("after a failed grouping: asOf %v err %q", f.asOf, f.err)
+	if f := d.facts["main"]; !f.readAt.Equal(testClock) || f.grouped == nil {
+		t.Fatalf("facts read at %v after a failed grouping", f.readAt)
 	}
 }
 
@@ -463,7 +465,7 @@ func TestSummaryInterval(t *testing.T) {
 		return []byte(validSummary), nil
 	}
 	a1 := thread(t, d, "thread-a1")
-	if err := d.summarizeThread(context.Background(), in, a1, StatusThread{}, ""); err != nil {
+	if err := d.summarizeThread(context.Background(), in, a1, StatusThread{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -491,7 +493,7 @@ func TestSummaryIntervalCountsFailures(t *testing.T) {
 		return nil, errors.New("model down")
 	}
 	a1 := thread(t, d, "thread-a1")
-	if err := d.summarizeThread(context.Background(), in, a1, StatusThread{}, ""); err == nil {
+	if err := d.summarizeThread(context.Background(), in, a1, StatusThread{}); err == nil {
 		t.Fatal("a failing model call succeeded")
 	}
 
@@ -514,24 +516,17 @@ func TestSummaryIntervalCountsFailures(t *testing.T) {
 	calls := 0
 	d.runModel = func(ctx context.Context, m ModelConfig, prompt string) ([]byte, error) {
 		calls++
-		return []byte(strings.Replace(validSummary, `"verdict": null`, `"verdict": "follow-up"`, 1)), nil
+		return []byte(validSummary), nil
 	}
 	settled := thread(t, d, "thread-a1")
-	if err := d.summarizeThread(context.Background(), in, settled, StatusThread{}, ""); !errors.Is(err, errInterval) || calls != 0 {
+	if err := d.summarizeThread(context.Background(), in, settled, StatusThread{}); !errors.Is(err, errInterval) || calls != 0 {
 		t.Fatalf("a queued job within the interval: %v, %d calls", err, calls)
 	}
-	if err := d.summarizeThread(context.Background(), in, settled, StatusThread{}, summaryRole); err != nil || calls != 1 {
-		t.Fatalf("a refresh by hand runs at once: %v, %d calls", err, calls)
-	}
-	// The refresh by hand was an attempt too; the next change waits again.
-	d.mu.Lock()
-	f.inventory.Threads[0].SettledAt = "2026-10-20T11:30:00Z"
-	d.mu.Unlock()
-	d.now = func() time.Time { return testClock.Add(374 * time.Minute) }
+	d.now = func() time.Time { return testClock.Add(359 * time.Minute) }
 	if strings.Contains(strings.Join(candidateKeys(d), ","), "thread-a1") {
-		t.Fatal("a refresh by hand did not restart the interval")
+		t.Fatal("a changed thread was queued before the interval was over")
 	}
-	d.now = func() time.Time { return testClock.Add(375 * time.Minute) }
+	d.now = func() time.Time { return testClock.Add(360 * time.Minute) }
 	if !strings.Contains(strings.Join(candidateKeys(d), ","), "thread-a1") {
 		t.Fatal("a changed thread was not queued after the summary interval")
 	}
@@ -549,7 +544,7 @@ func TestQueuedJobWaitsWhenActiveAgain(t *testing.T) {
 	// The fixture's last activity is 09:00; at 09:05 the thread is not quiet.
 	d.now = func() time.Time { return time.Date(2026, 10, 20, 9, 5, 0, 0, time.UTC) }
 	a1 := thread(t, d, "thread-a1")
-	if err := d.summarizeThread(context.Background(), in, a1, StatusThread{}, ""); !errors.Is(err, errNotQuiet) {
+	if err := d.summarizeThread(context.Background(), in, a1, StatusThread{}); !errors.Is(err, errNotQuiet) {
 		t.Fatalf("queued job: %v", err)
 	}
 	if calls != 0 {
@@ -558,8 +553,9 @@ func TestQueuedJobWaitsWhenActiveAgain(t *testing.T) {
 	if _, ok := d.cache.get("main/thread-a1"); ok {
 		t.Fatal("waiting for quiet must not record an attempt")
 	}
-	if err := d.summarizeThread(context.Background(), in, a1, StatusThread{}, summaryRole); err != nil || calls != 1 {
-		t.Fatalf("a refresh by hand runs at once: %v, %d calls", err, calls)
+	d.now = func() time.Time { return testClock }
+	if err := d.summarizeThread(context.Background(), in, a1, StatusThread{}); err != nil || calls != 1 {
+		t.Fatalf("once it is quiet: %v, %d calls", err, calls)
 	}
 }
 
@@ -576,18 +572,14 @@ func TestShownSummaryDatesTheShownText(t *testing.T) {
 	d.mu.Lock()
 	d.inFlight["main/thread-a1"] = true
 	d.mu.Unlock()
-	d.summarize(context.Background(), "main/thread-a1", summaryRole)
+	d.summarize(context.Background(), "main/thread-a1")
 	if e, ok := d.cache.get("main/thread-a1"); !ok || e.Summary == nil {
 		t.Fatal("the summary was not cached")
 	}
-	for _, sec := range d.view().Sections {
-		for _, sub := range sec.Subs {
-			for _, r := range sub.Rows {
-				if r.ThreadID == "thread-a1" && (r.HasSummary || !r.SummaryAt.IsZero()) {
-					t.Fatalf("the row dates a summary it does not show: %+v", r)
-				}
-			}
-		}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if _, ok := d.facts["main"].summaries["main/thread-a1"]; ok {
+		t.Fatal("the facts name a summary that their grouping does not show")
 	}
 }
 
@@ -601,7 +593,7 @@ func TestTransientFailuresRetryWithBackoff(t *testing.T) {
 		return nil, errors.New("rate limited")
 	}
 	d4 := thread(t, d, "thread-d4")
-	if err := d.summarizeThread(context.Background(), in, d4, StatusThread{State: "settled", Verdict: "check"}, ""); err == nil {
+	if err := d.summarizeThread(context.Background(), in, d4, StatusThread{State: "settled", Verdict: "check"}); err == nil {
 		t.Fatal("expected a failure")
 	}
 	e, _ := d.cache.get("main/thread-d4")
@@ -615,7 +607,7 @@ func TestTransientFailuresRetryWithBackoff(t *testing.T) {
 	if !strings.Contains(strings.Join(candidateKeys(d), ","), "thread-d4") {
 		t.Fatal("not retried after the backoff")
 	}
-	if err := d.summarizeThread(context.Background(), in, d4, StatusThread{State: "settled", Verdict: "check"}, ""); err == nil {
+	if err := d.summarizeThread(context.Background(), in, d4, StatusThread{State: "settled", Verdict: "check"}); err == nil {
 		t.Fatal("expected a failure")
 	}
 	e, _ = d.cache.get("main/thread-d4")
@@ -627,10 +619,11 @@ func TestTransientFailuresRetryWithBackoff(t *testing.T) {
 	}
 
 	// Invalid output is not retried until the thread changes.
+	now = now.Add(31 * time.Minute)
 	d.runModel = func(ctx context.Context, m ModelConfig, prompt string) ([]byte, error) {
 		return []byte("not json"), nil
 	}
-	if err := d.summarizeThread(context.Background(), in, d4, StatusThread{State: "settled", Verdict: "check"}, summaryRole); err == nil {
+	if err := d.summarizeThread(context.Background(), in, d4, StatusThread{State: "settled", Verdict: "check"}); err == nil {
 		t.Fatal("expected a failure")
 	}
 	e, _ = d.cache.get("main/thread-d4")
@@ -697,12 +690,12 @@ func TestBudgetRequeueIsAtomic(t *testing.T) {
 	d.queue = nil
 	d.inFlight[key] = true
 	d.mu.Unlock()
-	d.summarize(context.Background(), key, summaryRole)
+	d.summarize(context.Background(), key)
 	d.mu.Lock()
 	queued := len(d.queue) > 0 && d.queue[0] == key
 	running := d.inFlight[key]
 	d.mu.Unlock()
-	if !queued || running || d.manual[key] == "" {
+	if !queued || running {
 		t.Fatalf("after the budget stop: queued %v running %v", queued, running)
 	}
 	d.schedule()
@@ -753,7 +746,7 @@ func TestQueuedJobRechecksFacts(t *testing.T) {
 	d.mu.Lock()
 	d.inFlight[key] = true
 	d.mu.Unlock()
-	d.summarize(context.Background(), key, summaryRole) // runModel fails the test if called
+	d.summarize(context.Background(), key) // runModel fails the test if called
 	if _, ok := d.cache.get(key); ok {
 		t.Fatal("an acknowledged thread was summarised")
 	}
@@ -778,24 +771,6 @@ func TestProbesDoNotHoldFacts(t *testing.T) {
 	}
 	os.WriteFile(release, nil, 0o600)
 	d.probeWG.Wait()
-}
-
-func TestAverageOverAllInstances(t *testing.T) {
-	d, _ := newTestDeck(t)
-	pct := func(n int) *int { return &n }
-	row := func(p *int) GroupRow {
-		return GroupRow{InventoryThread: InventoryThread{ThreadID: "x", Bucket: "unsettled"}, SummaryFields: SummaryFields{ProgressPct: p}}
-	}
-	second := d.cfg.Threads.Instances[0]
-	second.Name = "second"
-	d.cfg.Threads.Instances = append(d.cfg.Threads.Instances, second)
-	d.facts["main"].grouped = &Grouped{Sections: []GroupSection{{Key: "agent", Threads: []GroupRow{row(pct(40)), row(pct(40)), row(pct(41))}}}}
-	d.facts["second"] = &instanceFacts{grouped: &Grouped{Sections: []GroupSection{{Key: "agent", Threads: []GroupRow{row(pct(41)), row(nil)}}}}}
-	v := d.view()
-	// (40 + 40 + 41 + 41 + 0) / 5 = 32.4
-	if !v.HasAvg || v.AvgPct != 32 {
-		t.Fatalf("average %d", v.AvgPct)
-	}
 }
 
 func TestSlowProbeCannotReplaceANewerRead(t *testing.T) {
@@ -840,11 +815,11 @@ exec sed -e "s/__THREAD__/$id/" -e "s/40:2026-10-20T09:00:00.000Z/$rev/" "`+fixt
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	// A refresh by hand reads rev-B while the probe is still out, and fails.
+	// Another job reads rev-B while the probe is still out, and fails.
 	d.mu.Lock()
 	_, d4, st, _ := d.findThreadLocked("main/thread-d4")
 	d.mu.Unlock()
-	if err := d.summarizeThread(context.Background(), in, d4, st, summaryRole); err == nil {
+	if err := d.summarizeThread(context.Background(), in, d4, st); err == nil {
 		t.Fatal("expected a failure")
 	}
 	os.WriteFile(release, nil, 0o600)
@@ -870,7 +845,7 @@ exec sed -e "s/__THREAD__/$id/" -e "s/40:2026-10-20T09:00:00.000Z/$rev/" "`+fixt
 	if !strings.Contains(strings.Join(candidateKeys(d), ","), "thread-d4") {
 		t.Fatal("an older revision did not queue the thread")
 	}
-	d.summarize(context.Background(), "main/thread-d4", "")
+	d.summarize(context.Background(), "main/thread-d4")
 	if calls != 1 {
 		t.Fatalf("model calls %d, want 1", calls)
 	}
@@ -890,22 +865,10 @@ func TestSummaryMaybeOutOfDateWhenChecksLag(t *testing.T) {
 	d.mu.Lock()
 	d.inFlight["main/thread-a1"] = true
 	d.mu.Unlock()
-	d.summarize(context.Background(), "main/thread-a1", summaryRole)
+	d.summarize(context.Background(), "main/thread-a1")
 
-	row := func() RowView {
-		for _, sec := range d.view().Sections {
-			for _, sub := range sec.Subs {
-				for _, r := range sub.Rows {
-					if r.ThreadID == "thread-a1" {
-						return r
-					}
-				}
-			}
-		}
-		t.Fatal("no row for thread-a1")
-		return RowView{}
-	}
-	if r := row(); !r.HasSummary || r.SummaryStale || r.SummaryUnchecked {
+	row := func() RowView { return rowOf(t, d, "thread-a1") }
+	if r := row(); r.Goal == "" || r.SummaryStale || r.SummaryUnchecked {
 		t.Fatalf("a current summary is flagged: %+v", r)
 	}
 
@@ -916,19 +879,8 @@ func TestSummaryMaybeOutOfDateWhenChecksLag(t *testing.T) {
 	p.updatedAt = "2026-10-20T08:00:00Z"
 	d.probes["main/thread-a1"] = p
 	d.mu.Unlock()
-	if r := row(); !r.HasSummary || r.SummaryStale || !r.SummaryUnchecked {
+	if r := row(); r.Goal == "" || r.SummaryStale || !r.SummaryUnchecked {
 		t.Fatalf("a lagging summary is not flagged: %+v", r)
-	}
-	var page strings.Builder
-	tmpl, err := parseTemplates()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := tmpl.ExecuteTemplate(&page, "content", d.view()); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(page.String(), "maybe out of date") {
-		t.Fatal("the page does not show the summary may be out of date")
 	}
 }
 
@@ -942,51 +894,11 @@ func TestShutdownRecordsNoFailure(t *testing.T) {
 		return nil, errors.New("signal: killed")
 	}
 	d4 := thread(t, d, "thread-d4")
-	if err := d.summarizeThread(ctx, in, d4, StatusThread{State: "settled", Verdict: "check"}, ""); err == nil {
+	if err := d.summarizeThread(ctx, in, d4, StatusThread{State: "settled", Verdict: "check"}); err == nil {
 		t.Fatal("expected an error")
 	}
 	if e, ok := d.cache.get("main/thread-d4"); ok && (e.Failures != 0 || !e.RetryAt.IsZero() || e.Error != "") {
 		t.Fatalf("a shutdown was recorded as a failure: %+v", e)
-	}
-}
-
-func TestSeenUpToIsWhenTheFactsWereRead(t *testing.T) {
-	d, _ := newTestDeck(t)
-	in := d.cfg.Threads.Instances[0]
-	// Every reading of the clock is a minute later than the one before.
-	var mu sync.Mutex
-	now := testClock
-	d.now = func() time.Time {
-		mu.Lock()
-		defer mu.Unlock()
-		now = now.Add(time.Minute)
-		return now
-	}
-	if v := d.view(); !v.SeenUpTo.IsZero() {
-		t.Fatalf("seen up to %s before any facts", v.SeenUpTo)
-	}
-	refreshAndProbe(d, in)
-	d.mu.Lock()
-	f := d.facts["main"]
-	readAt, asOf := f.readAt, f.asOf
-	d.mu.Unlock()
-	if !readAt.Before(asOf) {
-		t.Fatalf("read at %s, published at %s", readAt, asOf)
-	}
-	v := d.view()
-	if !v.SeenUpTo.Equal(readAt) {
-		t.Fatalf("seen up to %s, want %s", v.SeenUpTo, readAt)
-	}
-	var page strings.Builder
-	tmpl, err := parseTemplates()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := tmpl.ExecuteTemplate(&page, "content", v); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(page.String(), `data-seen="`+readAt.UTC().Format(time.RFC3339)+`"`) {
-		t.Fatal("the page does not carry the time its facts cover")
 	}
 }
 
@@ -1118,7 +1030,7 @@ func TestFailedReadRecordsTheCheckedUpdatedAt(t *testing.T) {
 	// The thread moved on after the last good check, then the read failed.
 	d4 := thread(t, d, "thread-d4")
 	d4.UpdatedAt = "2026-10-20T11:30:00Z"
-	if err := d.summarizeThread(context.Background(), in, d4, StatusThread{State: "settled", Verdict: "check"}, summaryRole); err == nil {
+	if err := d.summarizeThread(context.Background(), in, d4, StatusThread{State: "settled", Verdict: "check"}); err == nil {
 		t.Fatal("expected a failure")
 	}
 	e, _ := d.cache.get("main/thread-d4")
@@ -1192,193 +1104,7 @@ func TestSummaryOfAnotherSettlementIsStaleWithoutAProbe(t *testing.T) {
 	if probed {
 		t.Fatal("thread-e5 was probed")
 	}
-	for _, sec := range d.view().Sections {
-		for _, sub := range sec.Subs {
-			for _, r := range sub.Rows {
-				if r.ThreadID == "thread-e5" {
-					if !r.HasSummary || !r.SummaryStale {
-						t.Fatalf("a summary from before the settlement is not marked stale: %+v", r)
-					}
-					return
-				}
-			}
-		}
-	}
-	t.Fatal("no row for thread-e5")
-}
-
-func TestRefreshDuringARunningJobRunsNext(t *testing.T) {
-	d, _ := newTestDeck(t)
-	in := d.cfg.Threads.Instances[0]
-	d.models["deep"] = d.models[summaryRole]
-	refreshAndProbe(d, in)
-	d.runModel = func(ctx context.Context, m ModelConfig, prompt string) ([]byte, error) {
-		return []byte(validSummary), nil
-	}
-	// An automatic job for thread-a1 is running when the button is pressed.
-	d.mu.Lock()
-	d.inFlight["main/thread-a1"] = true
-	d.mu.Unlock()
-	if err := d.requestSummary("main", "thread-a1", "deep"); err != nil {
-		t.Fatal(err)
-	}
-	d.summarize(context.Background(), "main/thread-a1", "")
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if len(d.queue) == 0 || d.queue[0] != "main/thread-a1" || d.manual["main/thread-a1"] != "deep" {
-		t.Fatalf("the refresh by hand was dropped: queue %v, manual %v", d.queue, d.manual)
-	}
-}
-
-func TestRefreshAllQueuesFreshFactsAcrossInstances(t *testing.T) {
-	d, _ := newTestDeck(t)
-	cfg := d.cfg
-	second := cfg.Threads.Instances[0]
-	second.Name = "second"
-	cfg.Threads.Instances = append(cfg.Threads.Instances, second)
-	d = newDeck(cfg, d.cache, d.models, nil, quietLog())
-	d.now = func() time.Time { return testClock }
-	// Fresh facts must be requested even if the last read is recent. The
-	// empty inventory here also checks that newly discovered threads queue.
-	for _, f := range d.facts {
-		f.asOf = testClock
-	}
-	d.requestRefreshAll()
-	d.requestRefreshAll()
-	for _, in := range cfg.Threads.Instances {
-		if len(d.refreshCh[in.Name]) != 1 {
-			t.Fatalf("refresh requests did not coalesce for %s", in.Name)
-		}
-		<-d.refreshCh[in.Name]
-		refreshAndProbe(d, in)
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if len(d.queue) != 8 || len(d.manual) != 8 {
-		t.Fatalf("queue %v, manual %v", d.queue, d.manual)
-	}
-	for _, in := range cfg.Threads.Instances {
-		for _, id := range []string{"thread-a1", "thread-b2", "thread-c3", "thread-d4"} {
-			if d.manual[cacheKey(in.Name, id)] != cfg.Threads.SummaryRole {
-				t.Errorf("missing manual refresh for %s/%s", in.Name, id)
-			}
-		}
-		if d.manual[cacheKey(in.Name, "thread-e5")] != "" {
-			t.Error("an accepted thread was queued")
-		}
-	}
-}
-
-func TestRefreshAllHonoursConcurrencyAndBudget(t *testing.T) {
-	d, _ := newTestDeck(t)
-	d.cfg.Threads.RefreshConcurrency = 2
-	d.cfg.Threads.CallsPerHour = 2
-	d.requestRefreshAll()
-	refreshAndProbe(d, d.cfg.Threads.Instances[0])
-	started := make(chan struct{}, 4)
-	release := make(chan struct{})
-	d.runModel = func(ctx context.Context, m ModelConfig, prompt string) ([]byte, error) {
-		started <- struct{}{}
-		<-release
-		return []byte(validSummary), nil
-	}
-	defer d.work.Wait()
-	defer close(release)
-	d.startJobs(context.Background())
-	for i := 0; i < 2; i++ {
-		select {
-		case <-started:
-		case <-time.After(hangGuard):
-			t.Fatal("summary workers did not start")
-		}
-	}
-	d.mu.Lock()
-	if len(d.inFlight) != 2 || len(d.queue) != 2 {
-		t.Errorf("running %v, queued %v", d.inFlight, d.queue)
-	}
-	d.mu.Unlock()
-	d.startJobs(context.Background())
-	select {
-	case <-started:
-		t.Fatal("a third model call exceeded concurrency or budget")
-	default:
-	}
-}
-
-func TestOneShotRoleAndAutomaticDefault(t *testing.T) {
-	d, _ := newTestDeck(t)
-	zero := 0 // the interval has its own tests
-	d.cfg.Threads.SummaryIntervalMinutes = &zero
-	in := d.cfg.Threads.Instances[0]
-	refreshAndProbe(d, in)
-	d.models["deep"] = []ModelConfig{{Provider: "anthropic", Model: "deep-model", Transport: "cli"}}
-	key := "main/thread-a1"
-	var called []string
-	d.runModel = func(ctx context.Context, m ModelConfig, prompt string) ([]byte, error) {
-		called = append(called, m.Model)
-		return []byte(validSummary), nil
-	}
-	if err := d.requestSummary("main", "thread-a1", "deep"); err != nil {
-		t.Fatal(err)
-	}
-	// Limit this dispatcher pass to the requested row.
-	d.queue = d.queue[:1]
-	d.startJobs(context.Background())
-	d.work.Wait()
-	reopened, err := openSummaryCache(d.cache.path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	e, _ := reopened.get(key)
-	if e.Role != "deep" || e.Model != "anthropic/deep-model" {
-		t.Fatalf("cached role and model: %+v", e)
-	}
-	// A changed thread must return to the configured automatic role.
-	messages, err := os.ReadFile("testdata/messages.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(t.TempDir(), "messages.json")
-	messages = []byte(strings.ReplaceAll(string(messages), "40:2026-10-20T09:00:00.000Z", "new-revision"))
-	if err := os.WriteFile(path, messages, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("DECK_MESSAGES", path)
-	a1 := thread(t, d, "thread-a1")
-	if err := d.summarizeThread(context.Background(), in, a1, StatusThread{}, ""); err != nil {
-		t.Fatal(err)
-	}
-	e, _ = d.cache.get(key)
-	if strings.Join(called, ",") != "deep-model,light-model" || e.Role != summaryRole {
-		t.Fatalf("models %v, cached role %q", called, e.Role)
-	}
-}
-
-func TestRefreshAllPreservesPendingRole(t *testing.T) {
-	for _, rowFirst := range []bool{false, true} {
-		t.Run(map[bool]string{false: "row during bulk refresh", true: "row before bulk refresh"}[rowFirst], func(t *testing.T) {
-			d, _ := newTestDeck(t)
-			in := d.cfg.Threads.Instances[0]
-			refreshAndProbe(d, in)
-			d.models["deep"] = d.models[summaryRole]
-			d.cfg.Threads.CallsPerHour = 1
-			d.calls = []time.Time{testClock}
-			if !rowFirst {
-				d.requestRefreshAll()
-			}
-			if err := d.requestSummary("main", "thread-a1", "deep"); err != nil {
-				t.Fatal(err)
-			}
-			if rowFirst {
-				d.requestRefreshAll()
-			}
-			refreshAndProbe(d, in)
-			if d.manual["main/thread-a1"] != "deep" {
-				t.Fatalf("bulk refresh replaced the pending role: %v", d.manual)
-			}
-			if len(d.queue) == 0 || d.queue[0] != "main/thread-a1" {
-				t.Fatalf("bulk defaults displaced the row's priority: %v", d.queue)
-			}
-		})
+	if r := rowOf(t, d, "thread-e5"); !r.SummaryStale {
+		t.Fatalf("a summary from before the settlement is not marked stale: %+v", r)
 	}
 }

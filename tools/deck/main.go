@@ -1,6 +1,6 @@
-// Command deck serves a live dashboard of T3 Code threads. It reads facts
-// from the T3 adapter commands, keeps a summary per thread made by the
-// configured model roles, and checks the OIDC ID token its proxy forwards.
+// Command deck does the owner's Deck's work on the machine that runs T3 Code: it
+// reports the threads there, with summaries by the configured model role, and
+// relays credential approvals behind a proxy whose OIDC ID token it checks.
 package main
 
 import (
@@ -66,14 +66,11 @@ func serve(args []string) error {
 		return err
 	}
 
-	// The pages-only mode runs no summaries, so it needs no state directory
-	// or model roles, and runs on a read-only filesystem.
+	// Without threads there is nothing to summarise.
 	var cache *SummaryCache
-	var models map[string][]ModelConfig
+	var models []ModelConfig
 	var roleErr error
-	if cfg.pagesOnly() {
-		log.Info("pages-only mode: serving the collections without thread instances", "contentDir", cfg.ContentDir)
-	} else {
+	if len(cfg.Threads.Instances) > 0 {
 		cachePath, err := defaultCachePath()
 		if err != nil {
 			return err
@@ -81,14 +78,14 @@ func serve(args []string) error {
 		if cache, err = openSummaryCache(cachePath); err != nil {
 			return err
 		}
-		// A missing or broken default role leaves facts and other roles working.
+		// A missing or broken role leaves the facts working.
 		var llmPath string
 		llmPath, roleErr = sharedConfigPath()
 		if roleErr == nil {
-			models, roleErr = loadSummaryRoles(llmPath, cfg.Threads, log)
+			models, roleErr = loadSummaryModels(llmPath, cfg.Threads.SummaryRole, log)
 		}
 		if roleErr != nil {
-			log.Warn("automatic summaries disabled", "err", roleErr.Error())
+			log.Warn("summaries disabled", "err", roleErr.Error())
 		}
 	}
 
@@ -100,15 +97,6 @@ func serve(args []string) error {
 	}
 
 	d := newDeck(cfg, cache, models, roleErr, log)
-	if d.backlog != nil && cfg.Backlog.Commands.Item != "" {
-		path, err := defaultVerdictPath()
-		if err != nil {
-			return err
-		}
-		if d.backlog.cache, err = openVerdictCache(path); err != nil {
-			return err
-		}
-	}
 	handler, err := newHandler(d, auth, log)
 	if err != nil {
 		return err
@@ -134,7 +122,7 @@ func serve(args []string) error {
 	}
 	errc := make(chan error, 1)
 	go func() {
-		log.Info("listening", "addr", cfg.Listen, "basePath", cfg.BasePath, "version", version)
+		log.Info("listening", "addr", cfg.Listen, "version", version)
 		errc <- srv.Serve(ln)
 	}()
 	select {
@@ -151,7 +139,7 @@ func serve(args []string) error {
 		return err
 	case <-ctx.Done():
 	}
-	// The cancelled context stops the background work and any action, and
+	// The cancelled context stops the background work, and
 	// kills their commands; wait for that before exiting, so none is left
 	// running.
 	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)

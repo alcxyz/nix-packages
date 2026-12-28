@@ -642,9 +642,9 @@ func TestReportAsks(t *testing.T) {
 	})
 	t.Run("out of time", func(t *testing.T) {
 		rt, settle, accept := begin(t)
-		old := actionTimeout
-		actionTimeout = time.Second
-		t.Cleanup(func() { actionTimeout = old })
+		old := askTimeout
+		askTimeout = time.Second
+		t.Cleanup(func() { askTimeout = old })
 		rt.script("settle", "exec sleep 600")
 		// A slow computer can use up the time before the command starts, and
 		// then the ask comes again.
@@ -777,8 +777,8 @@ instances = ["main"]
 	if err != nil || cfg.Report.ValidMinutes != 15 || cfg.Commands.Settle != "" {
 		t.Errorf("%+v, %v", cfg.Report, err)
 	}
-	if cfg, err := load(strings.TrimSuffix(base, "[report]\n")); err != nil || cfg.Report != nil {
-		t.Errorf("without the section: %+v, %v", cfg.Report, err)
+	if _, err := load(strings.TrimSuffix(base, "[report]\n") + "[consent]\nspoolDir = \"/run/consent\"\n"); err == nil || !strings.Contains(err.Error(), "needs [report]") {
+		t.Errorf("threads without the section: %v", err)
 	}
 	if _, err := load(base + strings.Replace(good, "https://collect.example.com", "http://127.0.0.1:8081", 1)); err != nil {
 		t.Errorf("this host over http: %v", err)
@@ -803,7 +803,7 @@ instances = ["main"]
 			t.Errorf("%s: %v", c.name, err)
 		}
 	}
-	if _, err := load("publicOrigin = \"https://deck.example.com\"\n[report]\n" + good); err == nil || !strings.Contains(err.Error(), "pages-only") {
-		t.Errorf("pages-only: %v", err)
+	if _, err := load("publicOrigin = \"https://deck.example.com\"\n[report]\n" + good); err == nil || !strings.Contains(err.Error(), "not a threads.instance") {
+		t.Errorf("without instances: %v", err)
 	}
 }

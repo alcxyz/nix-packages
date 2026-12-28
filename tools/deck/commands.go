@@ -285,20 +285,6 @@ func ackArgs(ids, settledAts []string) ([]string, error) {
 	return args, nil
 }
 
-func forgetArgs(ids []string) ([]string, error) {
-	if len(ids) == 0 {
-		return nil, errors.New("forget needs a thread ID")
-	}
-	args := []string{"--forget"}
-	for _, id := range ids {
-		if !validThreadID(id) {
-			return nil, fmt.Errorf("invalid thread ID %q", id)
-		}
-		args = append(args, id)
-	}
-	return args, nil
-}
-
 // Commands runs the adapter commands.
 type Commands struct {
 	cfg     CommandsConfig

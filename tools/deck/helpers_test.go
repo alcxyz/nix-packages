@@ -24,8 +24,7 @@ const hangGuard = 15 * time.Minute
 // guard's length. Tests that check a timeout firing set their own short one.
 func TestMain(m *testing.M) {
 	commandTimeout = hangGuard
-	itemTimeout = hangGuard
-	actionTimeout = hangGuard
+	askTimeout = hangGuard
 	modelTimeout = hangGuard
 	os.Exit(m.Run())
 }
@@ -47,7 +46,6 @@ func testConfig(t *testing.T) Config {
 	t.Helper()
 	cfg := Config{
 		Listen:       "127.0.0.1:0",
-		ContentDir:   t.TempDir(),
 		PublicOrigin: "https://deck.example.com",
 		Threads: ThreadsConfig{Instances: []InstanceConfig{{
 			Name: "main", Label: "Main", DB: "/var/lib/example/state.sqlite", WebURL: "https://t3.example.com/",
@@ -59,6 +57,8 @@ func testConfig(t *testing.T) Config {
 			Group:     fakeBin(t, "t3-thread-overview-group"),
 			Ack:       fakeBin(t, "t3-thread-overview-ack"),
 		},
+		// The token is not there, so a deck that runs sends nothing.
+		Report: &ReportConfig{URL: "https://collect.example.com/v1/threads", TokenFile: "/nonexistent/token", Instances: []string{"main"}},
 	}
 	if err := cfg.normalize(); err != nil {
 		t.Fatal(err)
@@ -77,7 +77,7 @@ func newTestDeck(t *testing.T) (*Deck, string) {
 		t.Fatal(err)
 	}
 	models := []ModelConfig{{Provider: "anthropic", Model: "light-model", Transport: "cli"}}
-	d := newDeck(testConfig(t), cache, map[string][]ModelConfig{summaryRole: models}, nil, quietLog())
+	d := newDeck(testConfig(t), cache, models, nil, quietLog())
 	d.now = func() time.Time { return testClock }
 	d.runModel = func(ctx context.Context, m ModelConfig, prompt string) ([]byte, error) {
 		t.Fatalf("unexpected model call")

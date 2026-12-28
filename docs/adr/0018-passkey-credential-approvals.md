@@ -1,7 +1,8 @@
 # ADR-0018: Approve credential requests with a pinned passkey, relayed through deck
 
 **Status:** Accepted
-**Date:** 2026-11-04
+**Date:** 2026-11-04, updated 2026-12-28 (deck has no other pages, and one kind of member)
+**History:** [replaced text](archive/0018-passkey-credential-approvals-history.md)
 **Applies to:** `tools/credential-approval/`, `tools/deck/`
 
 ## Context
@@ -12,8 +13,9 @@ laptop or phone, and the answer has to mean "this request", not "someone is
 signed in here": a session proves who has a browser, and it could be replayed
 or reused for a different request.
 
-deck already serves operators over HTTPS behind an identity provider, so it is
-a place to show the question. It should not become a place that decides it.
+deck serves operators over HTTPS behind an identity provider
+([ADR-0012](0012-deck-t3-thread-dashboard.md)), so it is a place to show the
+question. It should not become a place that decides it.
 
 ## Decision
 
@@ -36,7 +38,7 @@ directory, shows one, and writes the browser's answer back as a file. It holds n
 key and verifies no signature. The page's script takes the text it shows from
 the same bytes it hashes for the passkey, so editing the request changes the
 signature and fails. deck's existing checks apply: the identity provider's
-token, read-only members cannot answer, and POST needs the configured origin.
+token with an allowed group, and POST needs the configured origin.
 
 `/consent/enroll` creates the passkey and shows its public key. deck stores
 neither: the key counts only once the host's configuration pins it, so choosing
@@ -59,7 +61,10 @@ which passkey is trusted stays a reviewed configuration change.
 
 - An operator can answer from any device with the passkey, wherever deck is
   reachable. deck needs HTTPS at a stable host name, because a passkey is bound
-  to it: moving deck to another host name means creating and pinning a new one.
+  to the name it was made at. It also works at names below that one, so deck can
+  move from `deck.example.com` to `approve.deck.example.com` with `--rp-id`
+  unchanged and `--origin` naming the new address. Any other move means creating
+  and pinning a new passkey.
 - Replacing a lost passkey is a configuration change and a deploy.
 - The relay must keep passing the bytes through unchanged.
 - Callers own the fallback. A caller that needs an answer while deck or its route

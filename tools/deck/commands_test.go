@@ -167,14 +167,6 @@ func TestAckArgs(t *testing.T) {
 	if _, err := ackArgs(nil, nil); err == nil {
 		t.Error("an empty ack was accepted")
 	}
-
-	args, err = forgetArgs([]string{"thread-e5"})
-	if err != nil || strings.Join(args, " ") != "--forget thread-e5" {
-		t.Fatalf("forget args %v, %v", args, err)
-	}
-	if _, err := forgetArgs([]string{"--list"}); err == nil {
-		t.Error("forget accepted an option as an ID")
-	}
 }
 
 func TestCommandsPassArgumentsSeparately(t *testing.T) {

@@ -1,26 +1,26 @@
 # ADR-0020: deck reports its threads to another service and takes two requests back
 
 **Status:** Accepted
-**Date:** 2026-12-27
+**Date:** 2026-12-27, updated 2026-12-28 (the receiver is where threads are shown)
+**History:** [replaced text](archive/0020-deck-reports-threads-history.md)
 **Applies to:** `tools/deck/`
 
 ## Context
 
-deck reads T3's threads on the host that runs T3 and shows them there
-([ADR-0012](0012-deck-t3-thread-dashboard.md)). An operator may want one page
+deck reads T3's threads on the host that runs T3
+([ADR-0012](0012-deck-t3-thread-dashboard.md)). An operator wants one page
 for everything that needs them, with threads beside items from other hosts, on
 a host that stays up. That page cannot read T3's state database, and the host
 that runs T3 should not have to accept connections from it.
 
-ADR-0012 rejected a cluster-hosted dashboard fed by snapshots, because its data
-is only as new as the last push and because acknowledging a thread needs a path
-back to the host. deck now runs beside T3 anyway and keeps current facts in
-memory, so a push costs one request, and the answer to it can be the path back.
+deck runs beside T3 and keeps current facts in memory, so a push costs one
+request, and the answer to it can be the path back that settling or accepting a
+thread needs.
 
 ## Decision
 
-With an optional `[report]` section, deck's dashboard mode sends its threads to
-one configured address. Without the section nothing is sent.
+With a `[report]` section deck sends its threads to one configured address.
+Without the section it reads no threads and sends nothing.
 
 - **deck only calls out.** It sends the full state every 30 seconds with a
   bearer token from a file. The receiver answers with what the owner asked for,
@@ -29,7 +29,7 @@ one configured address. Without the section nothing is sent.
   default. An instance can hold work that must stay on the host, so adding one
   to deck must not send it anywhere.
 - **Short texts only.** A report has titles, projects, links, times, open PRs,
-  and the summary, `Settle:` and waiting texts the page shows, each cut to a
+  and the summary, `Settle:` and waiting texts of each thread, each cut to a
   limit. Messages are never sent.
 - **A report is as old as its facts.** It carries the time its oldest facts
   were read, not the time it was sent, and how long it counts. When a command

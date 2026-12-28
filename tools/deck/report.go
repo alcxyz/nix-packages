@@ -32,6 +32,9 @@ var (
 	reportStart    = time.Second
 )
 
+// askTimeout bounds all that is done for the asks of one answer.
+var askTimeout = 2 * time.Minute
+
 const (
 	reportTimeout     = 30 * time.Second
 	reportAnswerLimit = 1 << 20
@@ -187,7 +190,7 @@ func (d *Deck) threadReport(cfg ReportConfig) (threadReport, map[string]reportTa
 					continue
 				}
 				st := f.status[gr.ThreadID]
-				row := d.rowLocked(in, env, gr, st, f.summaries, nil)
+				row := d.rowLocked(in, env, gr, st, f.summaries)
 				t := reportedThread{
 					ID:    reportID(name+":", gr.ThreadID),
 					State: state,
@@ -198,7 +201,7 @@ func (d *Deck) threadReport(cfg ReportConfig) (threadReport, map[string]reportTa
 					Link:  row.Link,
 				}
 				if t.Title == "" {
-					t.Title = gr.ThreadID
+					t.Title = oneLine(gr.ThreadID, reportMaxTitle)
 				}
 				label := ""
 				if len(cfg.Instances) > 1 {
@@ -640,7 +643,7 @@ func (r *reporter) send(ctx context.Context, rep threadReport) ([]reportAsk, err
 // alone: the next report shows how they are now, and the ask goes with it.
 func (r *reporter) handle(service context.Context, asks []reportAsk, sent map[string]reportTarget) bool {
 	d := r.deck
-	ctx, cancel := context.WithTimeout(service, actionTimeout)
+	ctx, cancel := context.WithTimeout(service, askTimeout)
 	defer cancel()
 
 	// The facts in memory may be a minute old, so read them again first.

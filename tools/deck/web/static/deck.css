@@ -1,137 +1,25 @@
-/* Thread dashboard and backlog view: the live overview purpose of deck's
-   design (ADR-0015). Colours, type and shared components come from base.css;
-   this sheet lays out the header, counts, groups and rows. */
-
-header.top {
-  position: sticky;
-  top: 0;
-  z-index: 1;
-  background: var(--deck-bg);
-  border-bottom: 1px solid var(--deck-line);
-  padding: 0.55rem var(--deck-space-5);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 0.9rem;
-  align-items: center;
+/* The colours and shapes of the owner's Deck, whose links lead here. */
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f7f7f8, #0e0e10); --card: light-dark(#ffffff, #17171b); --soft: light-dark(#ececef, #232329);
+  --fg: light-dark(#18181b, #f4f4f5); --mut: light-dark(#5c5c66, #a3a3ad); --line: light-dark(#e2e2e7, #2d2d34);
+  --pri: light-dark(#4f46e5, #8b93fb); --on-pri: light-dark(#ffffff, #0e0e10);
 }
-header.top h1 { font-size: var(--deck-text-lg); margin: 0; }
-
-.filters { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; flex: 1; }
-.filters input[type="search"] { flex: 1 1 14rem; }
-.check { white-space: nowrap; color: var(--deck-text-2); font-size: var(--deck-text-sm); display: inline-flex; gap: 0.3rem; align-items: center; }
-
-.notice { width: 100%; margin: 0; color: var(--deck-danger); }
-
-main { padding: 0.5rem 1rem 3rem; max-width: var(--deck-width); margin: 0 auto; }
-
-.overview { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.8rem; margin: 0.6rem 0 0; }
-.overview form { margin: 0; order: 2; }
-.counts { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0.35rem; flex: 1; }
-.counts button, .counts .stat {
-  display: block;
-  background: var(--deck-surface);
-  border: 1px solid var(--deck-line);
-  border-radius: var(--deck-radius);
-  padding: 0.2rem 0.6rem;
-  color: var(--deck-text-2);
-  font: inherit;
-  font-size: var(--deck-text-sm);
-}
-.counts .stat[hidden] { display: none; }
-.counts button:hover:not(:disabled) { background: var(--deck-surface-2); }
-.counts button[aria-pressed="true"] { background: var(--deck-accent-soft); border-color: var(--deck-accent); color: var(--deck-text); }
-.counts b { font-family: var(--deck-mono); font-variant-numeric: tabular-nums; color: var(--deck-text); margin-right: 0.2rem; }
-.counts li.you b, .counts li.unwatched b { color: var(--deck-attn); }
-.counts li.stalled b, .counts li.maybe b { color: var(--deck-danger); }
-.counts li.settle b { color: var(--deck-ok); }
-
-.meta { color: var(--deck-muted); font-size: var(--deck-text-sm); display: flex; flex-wrap: wrap; gap: 0.2rem 0.8rem; margin: 0.3rem 0; }
-.overview .meta { flex-basis: 100%; order: 3; }
-.meta time { font-family: var(--deck-mono); font-variant-numeric: tabular-nums; }
-.error { color: var(--deck-danger); }
-.empty { color: var(--deck-muted); padding: 1.5rem 0; }
-
-section.group { margin-top: 1.4rem; }
-section.group h2 { font-size: var(--deck-text-base); margin: 0 0 0.4rem; }
-section.group h3 { font-size: var(--deck-text-sm); margin: 0.8rem 0 0.3rem; color: var(--deck-text-2); display: inline-block; }
-section.group h3[hidden] { display: none; }
-.n { color: var(--deck-muted); font-weight: 400; font-family: var(--deck-mono); font-size: 0.9em; }
-details.sub > summary { cursor: pointer; margin: 0.8rem 0 0.3rem; color: var(--deck-text-2); }
-
-ul.rows, .unblockers { list-style: none; padding: 0; margin: 0.3rem 0; }
-li.row {
-  background: var(--deck-surface);
-  border: 1px solid var(--deck-line);
-  border-radius: var(--deck-radius);
-  margin: 0.25rem 0;
-}
-/* New since the last visit: an accent bar, not a tint, so status colours stay readable. */
-li.row.new { box-shadow: inset 3px 0 0 var(--deck-accent); }
-li.row > details > summary {
-  cursor: pointer;
-  padding: 0.45rem 0.7rem;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 0.5rem;
-  align-items: baseline;
-}
-li.row .title { font-weight: 600; color: var(--deck-text); text-decoration: none; }
-li.row .title:hover { color: var(--deck-accent-text); text-decoration: underline; }
-.next { color: var(--deck-muted); flex-basis: 100%; font-size: var(--deck-text-sm); }
-.body { padding: 0.1rem 0.9rem 0.6rem; border-top: 1px solid var(--deck-line); }
-.body p { margin: 0.4rem 0; }
-.body ul { margin: 0.2rem 0 0.4rem; padding-left: 1.2rem; }
-.body a { overflow-wrap: anywhere; }
-.warn { color: var(--deck-danger); }
-.settle-line { font-family: var(--deck-mono); font-size: var(--deck-text-sm); overflow-wrap: anywhere; }
-.chips :is(.deck-chip, .deck-badge) { margin: 0 0.3rem 0.2rem 0; white-space: normal; }
-
-.progress { font-size: var(--deck-text-xs); color: var(--deck-muted); white-space: nowrap; font-family: var(--deck-mono); font-variant-numeric: tabular-nums; }
-.progress meter {
-  width: 3.5rem;
-  height: 0.4rem;
-  vertical-align: middle;
-  border: 0;
-  border-radius: 999px;
-  background: var(--deck-surface-2);
-  box-shadow: inset 0 0 0 1px var(--deck-line);
-  -webkit-appearance: none;
-  appearance: none;
-}
-.progress meter::-webkit-meter-bar { background: var(--deck-surface-2); border: 0; border-radius: 999px; height: 0.4rem; }
-.progress meter::-webkit-meter-optimum-value { background: var(--deck-accent); border-radius: 999px; }
-.progress meter::-moz-meter-bar { background: var(--deck-accent); border-radius: 999px; }
-
-.actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
-.actions form { margin: 0; display: flex; gap: 0.4rem; }
-
-.unblockers > li { background: var(--deck-surface); border: 1px solid var(--deck-line); border-radius: var(--deck-radius); padding: 0.4rem 0.7rem; margin: 0.25rem 0; overflow-wrap: anywhere; }
-.unblockers ul { margin: 0.2rem 0 0; padding-left: 1.2rem; }
-
-@media (max-width: 600px) {
-  header.top { position: static; flex-direction: column; align-items: stretch; }
-  .filters > * { flex: 1 1 100%; }
-  main { padding: 0.4rem 0.5rem 2rem; }
-  li.row > details > summary { padding: 0.5rem; }
-}
-
-/* deck.js opens every shown row before printing. The filter bar stays on
-   paper, so a filtered printout says what it leaves out; actions do not. */
-@media print {
-  header.top { position: static; border: 0; padding: 0 0 0.5rem; }
-  .notice, .overview form, .actions, [data-deck-theme] { display: none; }
-  main { padding: 0; max-width: none; }
-  li.row, .unblockers > li { break-inside: avoid; }
-  li.row.new { box-shadow: none; }
-}
-
-/* Credential approvals (ADR-0018) */
-.consent-list { list-style: none; margin: 0; padding: 0; }
-.consent-list li { padding: 0.5rem 0; border-bottom: 1px solid var(--deck-line); }
-.consent-facts { margin: 0 0 1rem; }
-.consent-facts dt { font-weight: 600; margin-top: 0.75rem; }
-.consent-facts dd { margin: 0.125rem 0 0; }
-.consent-mono { font-family: var(--deck-mono); overflow-wrap: anywhere; }
-.consent-actions { display: flex; gap: 0.75rem; flex-wrap: wrap; }
-.consent-actions[hidden] { display: none; }
-.consent-actions button { padding: 0.625rem 1rem; }
+*, *::before { box-sizing: border-box; }
+body { margin: 0 auto; padding: 24px 16px 64px; max-width: 640px; background: var(--bg); color: var(--fg); font: 16px/1.5 system-ui, sans-serif; }
+h1 { margin: 0 0 18px; font-size: 24px; line-height: 1.25; font-weight: 680; letter-spacing: -.012em; overflow-wrap: anywhere; }
+a { color: inherit; }
+a:focus-visible, button:focus-visible { outline: 2px solid var(--pri); outline-offset: 2px; }
+.meta, .empty { color: var(--mut); }
+.consent-list { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.consent-list li + li { border-top: 1px solid var(--line); }
+.consent-list a { display: block; padding: 12px 14px; font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.consent-list .meta { display: block; font-size: 14px; font-weight: 400; }
+.consent-facts { margin: 0 0 20px; padding: 4px 16px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); }
+.consent-facts dt { margin-top: 12px; font-size: 14px; color: var(--mut); }
+.consent-facts dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.consent-mono { font: 14px/1.5 ui-monospace, monospace; }
+.consent-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.consent-actions button { padding: 10px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--card); color: inherit; font: inherit; font-weight: 560; cursor: pointer; }
+.consent-actions button:first-child { background: var(--pri); border-color: var(--pri); color: var(--on-pri); }
+[hidden] { display: none !important; }

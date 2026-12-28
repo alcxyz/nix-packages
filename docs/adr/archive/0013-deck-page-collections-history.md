@@ -1,4 +1,4 @@
-**History of** [ADR-0013](../0013-deck-page-collections.md): text replaced on 2026-10-28, 2026-11-07 and 2026-11-10.
+**History of** [ADR-0013](0013-deck-page-collections.md): text replaced on 2026-10-28, 2026-11-07 and 2026-11-10.
 
 # ADR-0013: Operator-authored page collections in Deck
 
@@ -189,7 +189,7 @@ Tracked in [#661](https://git.alc.xyz/alcxyz/nix-packages/issues/661).
 
 ### Context
 
-[ADR-0015](../0015-deck-design-system.md) gives deck's views and the bundles one
+[ADR-0015](0015-deck-design-system.md) gives deck's views and the bundles one
 design, served as `base.css` beside the theme assets. The previous amendment
 let bundles load only `theme.css` and `theme.js` from outside their own
 directory.

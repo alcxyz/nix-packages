@@ -2,19 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>Approve a request</title>
-<link rel="stylesheet" href="{{.BasePath}}static/theme.css">
-<link rel="stylesheet" href="{{.BasePath}}static/base.css">
-<link rel="stylesheet" href="{{.BasePath}}static/deck.css">
-<script src="{{.BasePath}}static/theme.js"></script>
-<script src="{{.BasePath}}static/shell.js" defer></script>
-<script src="{{.BasePath}}static/consent.js" defer></script>
+<link rel="stylesheet" href="/static/deck.css">
+<script src="/static/consent.js" defer></script>
 </head>
-<body data-deck="tool">
-{{template "shell" (nav "/consent/")}}
-<header class="top">
+<body>
+<header>
   <h1 id="consent-title">Approve a request</h1>
 </header>
 <main id="consent" data-consent-id="{{.ID}}">

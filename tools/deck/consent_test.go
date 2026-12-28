@@ -244,29 +244,16 @@ func TestConsentIsNotHeldUpByAFIFO(t *testing.T) {
 	}
 }
 
-func TestConsentPathIsNotAContentCollection(t *testing.T) {
+func TestConsentRoutesAreOffWithoutConfig(t *testing.T) {
 	d, _ := newTestDeck(t)
-	d.cfg.Consent = &ConsentConfig{SpoolDir: t.TempDir()}
-	dir := filepath.Join(d.cfg.ContentDir, "consent")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "page.html"), []byte("<p>bundle</p>"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	h, err := newHandler(d, nil, quietLog())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec := get(t, h, "/"); strings.Contains(rec.Body.String(), `href="/consent/page`) {
-		t.Fatal("the index links a collection under the approvals path")
-	}
-}
-
-func TestConsentRoutesAreOffWithoutConfig(t *testing.T) {
-	_, h, _ := newTestServer(t)
-	if rec := get(t, h, "/consent/"); rec.Code != http.StatusNotFound {
-		t.Fatalf("status %d", rec.Code)
+	for _, p := range []string{"/", "/consent/", "/static/consent.js"} {
+		if rec := get(t, h, p); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: status %d", p, rec.Code)
+		}
 	}
 }
 
@@ -277,9 +264,12 @@ func TestConsentConfig(t *testing.T) {
 		t.Fatal("a relative spool was accepted")
 	}
 	cfg.Consent = &ConsentConfig{SpoolDir: "/run/user/1000/credential-consent"}
-	cfg.BasePath = "/consent/"
-	if err := cfg.normalize(); err == nil {
-		t.Fatal("an overlapping basePath was accepted")
+	if err := cfg.normalize(); err != nil {
+		t.Fatal(err)
+	}
+	alone := Config{PublicOrigin: cfg.PublicOrigin, Consent: cfg.Consent}
+	if err := alone.normalize(); err != nil {
+		t.Fatalf("approvals without threads: %v", err)
 	}
 }
 
@@ -287,11 +277,11 @@ func TestConsentPagesLoadTheirScript(t *testing.T) {
 	h, _ := newConsentServer(t)
 	for _, path := range []string{"/consent/" + consentTestID, "/consent/enroll"} {
 		rec := get(t, h, path)
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "/threads/static/consent.js") {
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "/static/consent.js") {
 			t.Fatalf("%s: status %d", path, rec.Code)
 		}
 	}
-	if rec := get(t, h, "/threads/static/consent.js"); rec.Code != http.StatusOK {
+	if rec := get(t, h, "/static/consent.js"); rec.Code != http.StatusOK {
 		t.Fatalf("script: status %d", rec.Code)
 	}
 }

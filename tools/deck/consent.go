@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -94,19 +96,12 @@ func readBounded(path string, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-// The consent pages take their assets from this process's dashboard path, so a
-// pages-only process serving /static/ from another build cannot supply them.
-type consentListView struct {
-	BasePath string
-	Requests []consentRequest
-}
-
 func (s *Server) consentList(w http.ResponseWriter, r *http.Request) {
-	s.render(w, "consent-list.html", consentListView{BasePath: s.deck.cfg.BasePath, Requests: s.pendingConsent()})
+	s.render(w, "consent-list.html", s.pendingConsent())
 }
 
 func (s *Server) consentEnroll(w http.ResponseWriter, r *http.Request) {
-	s.render(w, "consent-enroll.html", struct{ BasePath string }{BasePath: s.deck.cfg.BasePath})
+	s.render(w, "consent-enroll.html", nil)
 }
 
 // consentPage serves the answer page's shell. Its script fills in the text from
@@ -117,7 +112,7 @@ func (s *Server) consentPage(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.render(w, "consent.html", struct{ BasePath, ID string }{BasePath: s.deck.cfg.BasePath, ID: id})
+	s.render(w, "consent.html", struct{ ID string }{id})
 }
 
 func (s *Server) consentRequestBytes(w http.ResponseWriter, r *http.Request) {
@@ -209,4 +204,24 @@ func (s *Server) writeConsentResponse(w http.ResponseWriter, id string, response
 		return
 	}
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// pendingConsent lists the unexpired requests in the spool, newest first.
+func (s *Server) pendingConsent() []consentRequest {
+	entries, err := os.ReadDir(s.deck.cfg.Consent.SpoolDir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		s.log.Error("consent: cannot read the spool", "err", err.Error())
+	}
+	var requests []consentRequest
+	for _, entry := range entries {
+		id, ok := strings.CutSuffix(entry.Name(), ".request.json")
+		if !ok {
+			continue
+		}
+		if _, request, ok := s.openConsentRequest(id); ok {
+			requests = append(requests, *request)
+		}
+	}
+	sort.Slice(requests, func(i, j int) bool { return requests[i].CreatedAt > requests[j].CreatedAt })
+	return requests
 }
