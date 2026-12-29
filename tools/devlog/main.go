@@ -206,9 +206,29 @@ func generateDaily(repoPath string, date time.Time, src activitySources) (bool, 
 	return true, nil
 }
 
+// searchWaits are the pauses before each new attempt at a failed search.
+var searchWaits = []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute}
+
+var errTooManyResults = errors.New("GitHub search has more than 1000 results")
+
+// completeSearch retries a failed search from its first page: GitHub now and
+// then answers with incomplete results and is whole again minutes later.
+func completeSearch(kind, query string) (string, error) {
+	out, err := searchOnce(kind, query)
+	for _, wait := range searchWaits {
+		if err == nil || errors.Is(err, errTooManyResults) {
+			break
+		}
+		fmt.Fprintf(os.Stderr, "%v; trying again in %s\n", err, wait)
+		time.Sleep(wait)
+		out, err = searchOnce(kind, query)
+	}
+	return out, err
+}
+
 // GitHub search exposes at most 1000 results. Missing metadata, unstable
 // totals, repeated pages and incomplete searches cannot establish a whole day.
-func completeSearch(kind, query string) (string, error) {
+func searchOnce(kind, query string) (string, error) {
 	var all []json.RawMessage
 	seen := map[string]bool{}
 	total := -1
@@ -225,8 +245,11 @@ func completeSearch(kind, query string) (string, error) {
 		if err := json.Unmarshal([]byte(out), &result); err != nil {
 			return "", err
 		}
-		if result.Total == nil || result.Incomplete == nil || *result.Incomplete || *result.Total < 0 || *result.Total > 1000 || result.Items == nil {
+		if result.Total == nil || result.Incomplete == nil || *result.Incomplete || *result.Total < 0 || result.Items == nil {
 			return "", fmt.Errorf("incomplete GitHub %s search", kind)
+		}
+		if *result.Total > 1000 {
+			return "", errTooManyResults
 		}
 		if total >= 0 && total != *result.Total {
 			return "", fmt.Errorf("GitHub search changed during pagination")

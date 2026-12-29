@@ -18,6 +18,39 @@ func mockSearch(t *testing.T, body string) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	waits := searchWaits
+	searchWaits = []time.Duration{0, 0}
+	t.Cleanup(func() { searchWaits = waits })
+}
+
+func TestSearchRetriesUntilComplete(t *testing.T) {
+	for _, test := range []struct {
+		name, first string
+		complete    int // the attempt that answers in full
+		calls       int
+		ok          bool
+	}{
+		{"incomplete once", `echo '{"total_count":1,"incomplete_results":true,"items":[]}'`, 2, 2, true},
+		{"command fails once", `exit 1`, 2, 2, true},
+		{"last attempt answers", `exit 1`, 3, 3, true},
+		{"attempts used up", `exit 1`, 4, 3, false},
+		{"too many results", `echo '{"total_count":1001,"incomplete_results":false,"items":[]}'`, 2, 1, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			calls := filepath.Join(t.TempDir(), "calls")
+			mockSearch(t, fmt.Sprintf(`echo >> %q
+if [ "$(wc -l < %q)" -lt %d ]; then %s; exit; fi
+echo '{"total_count":1,"incomplete_results":false,"items":[{"sha":"one"}]}'`, calls, calls, test.complete, test.first))
+			out, err := completeSearch("commits", "synthetic")
+			if (err == nil) != test.ok || test.ok != strings.Contains(out, "one") {
+				t.Errorf("got %q, %v", out, err)
+			}
+			data, err := os.ReadFile(calls)
+			if err != nil || len(data) != test.calls {
+				t.Errorf("%d calls, %v; want %d", len(data), err, test.calls)
+			}
+		})
+	}
 }
 
 func TestSearchPaginatesAndChecksCompleteness(t *testing.T) {
