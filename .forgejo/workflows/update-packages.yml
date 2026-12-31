@@ -22,6 +22,11 @@ jobs:
       max-parallel: 2
       matrix:
         include:
+          - package: nixpkgs
+            branch: update/nixpkgs
+            title_prefix: "chore(flake): follow the hosts' nixpkgs at"
+            body_name: "nixpkgs, as nix-config's hosts have it,"
+            upstream: "https://github.com/NixOS/nixpkgs/commit/"
           - package: omniwm
             branch: update/omniwm
             title_prefix: "chore(omniwm): update to"
@@ -111,7 +116,7 @@ jobs:
             "${pulls_url}?state=open&base=${BASE_BRANCH}&limit=100" \
             -o "$response"
 
-          if UPDATE_BRANCH="$UPDATE_BRANCH" python3 -c 'import json, os, sys; target = os.environ["UPDATE_BRANCH"]; prs = json.load(open(sys.argv[1])); raise SystemExit(0 if any((pr.get("head") or {}).get("ref") == target for pr in prs) else 1)' "$response"
+          if UPDATE_BRANCH="$UPDATE_BRANCH" python3 -c 'import json, os, sys; target = os.environ["UPDATE_BRANCH"]; prs = json.load(open(sys.argv[1])); raise SystemExit(0 if any((pr.get("head") or {}).get("ref") == target and pr["head"]["repo_id"] == pr["base"]["repo_id"] for pr in prs) else 1)' "$response"
           then
             echo "Existing update PR found for ${UPDATE_BRANCH}; refreshing that branch and PR if a newer upstream version exists."
             {

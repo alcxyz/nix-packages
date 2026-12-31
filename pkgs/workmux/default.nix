@@ -14,10 +14,6 @@ let
       artifact = "workmux-linux-arm64";
       hash = "sha256-fXGf0lnF5xHqkawouYJ2IaqbpLu+k5JULPpjn9my7JA=";
     };
-    x86_64-darwin = {
-      artifact = "workmux-darwin-amd64";
-      hash = "sha256-nUCVeo5tunv70lMSGfSJrouI+FLyOyhj34DrCcK2UgE=";
-    };
     aarch64-darwin = {
       artifact = "workmux-darwin-arm64";
       hash = "sha256-UdoZk4gVKjVwJQSDKWR3XNBA4QpE0kAIQS4aXq9Vx9c=";

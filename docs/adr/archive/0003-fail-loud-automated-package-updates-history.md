@@ -564,3 +564,17 @@ The export table listed `k8s-node-reboot` among the packages exported on all
 four systems. The package and its network audit went with the Kubernetes
 cluster. The audit script and its check move to nix-config with
 [nix-config #1246](https://git.alc.xyz/alcxyz/nix-config/pulls/1246).
+
+## Text replaced on 2026-12-31: two package sets and Intel Macs
+
+The export table covered `x86_64-darwin` as well, called "All four" systems, with
+`herdr` on both Linux systems and `aarch64-darwin`, `ghostty` on both Darwin
+systems and `omniwm` on `aarch64-darwin`. Below it stood:
+
+> Herdr's pinned unstable SDK dependency rejects Intel Darwin; that export is
+> omitted until a supported dependency baseline is established.
+
+Until then the flake had two nixpkgs, `nixos-25.05` and `nixos-unstable`, each
+locked by hand. The hosts built the packages with a third. So the Stash scan
+failed on a Go version that the hosts had long had
+([#931](https://git.alc.xyz/alcxyz/nix-packages/issues/931)).

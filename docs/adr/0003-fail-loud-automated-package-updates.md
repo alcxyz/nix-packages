@@ -1,7 +1,7 @@
 # ADR-0003: Fail-Loud Automated Package Updates
 
 **Status:** Accepted
-**Date:** 2026-05-05, updated 2026-11-04 (`credential-approval` exported on all four systems, per ADR-0018); updated 2026-11-06 (`hyprscratch` exported on both Linux systems, per [nix-config #1004](https://git.alc.xyz/alcxyz/nix-config/issues/1004)); updated 2026-12-21 (`hyprscratch` export removed: nix-config builds hyprscratch from its upstream flake since nix-config 067a883c); updated 2026-12-28 (`k8s-node-reboot` and its contract removed with the Kubernetes cluster)
+**Date:** 2026-05-05, updated 2026-11-04 (`credential-approval` exported on all four systems, per ADR-0018); updated 2026-11-06 (`hyprscratch` exported on both Linux systems, per [nix-config #1004](https://git.alc.xyz/alcxyz/nix-config/issues/1004)); updated 2026-12-21 (`hyprscratch` export removed: nix-config builds hyprscratch from its upstream flake since nix-config 067a883c); updated 2026-12-28 (`k8s-node-reboot` and its contract removed with the Kubernetes cluster); updated 2026-12-31 (one nixpkgs that follows the hosts', and no Intel Mac exports)
 **Amended:** 2026-09-30; 2026-10-28 (the September 2026 follow-through folded into the decision; the platform table updated to the flake's current exports); 2026-11-03 (CI runs cheap checks only; native builds and provider verification run locally); 2026-11-10 (the fetch rule names what it covers, the fetch-only helper disables import from derivation, the provider contract states its limit)
 **History:** [replaced text](archive/0003-fail-loud-automated-package-updates-history.md)
 **Applies to:** `.forgejo/workflows/`, `scripts/update-packages/`, `scripts/forgejo/`, `scripts/ci/`
@@ -70,7 +70,7 @@ CI runs cheap checks only, on the shared runners. CI must:
 - test every Go tool module present under `tools/`
 - run the script contracts directly, including the ones the flake also
   exposes as checks (`nix-gc-maintenance-contract`)
-- evaluate every advertised package derivation on all four systems on every
+- evaluate every advertised package derivation on each exported system on every
   validation run, failing with the original diagnostic when any exported
   derivation cannot evaluate, including on non-native systems
 - evaluate the flake's outputs without building (`nix flake check --no-build
@@ -169,22 +169,22 @@ The scheduled updater may retry on the next scheduled run from a clean checkout.
 
 ### Exported platform matrix
 
-The flake explicitly exports the following combinations. "All four" means
-`x86_64-linux`, `aarch64-linux`, `x86_64-darwin`, and `aarch64-darwin`.
+The flake explicitly exports the following combinations. "All" means
+`x86_64-linux`, `aarch64-linux` and `aarch64-darwin`. nixpkgs no longer supports
+Intel Macs.
 
 | Packages | Exported systems |
 |----------|------------------|
-| `claude-code`, `codex-app-server`, `codex-cli`, `credential-approval`, `deck`, `desk`, `forge-mirror`, `forgejo-deploy-key`, `gh-app`, `gh-app-gh`, `git-identity-guard`, `kdash`, `nix-deploy`, `nix-gc-maintenance`, `nixfleet`, `revkit`, `workmux` | All four |
+| `claude-code`, `codex-app-server`, `codex-cli`, `credential-approval`, `deck`, `desk`, `forge-mirror`, `forgejo-deploy-key`, `gh-app`, `gh-app-gh`, `git-identity-guard`, `herdr`, `kdash`, `nix-deploy`, `nix-gc-maintenance`, `nixfleet`, `revkit`, `workmux` | All |
 | `devlog`, `forgejo-runner-cancellation`, `forgejo-runner-orphan-check`, `ndrop`, `openzfs_7_1`, `openzfs_7_3`, `stash`, `zfs-auto-unlock` | Both Linux systems |
-| `herdr` | Both Linux systems, `aarch64-darwin` |
-| `ghostty` | Both Darwin systems |
 | `t3code`, `ai-stack-upstream` | `x86_64-linux` |
-| `omniwm` | `aarch64-darwin` |
+| `ghostty`, `omniwm` | `aarch64-darwin` |
 | `workspace-sync` | `x86_64-linux`, `aarch64-darwin` |
 | `ledger-live`, `t3-update`, `wcap`, `zen-browser` | `x86_64-linux` |
 
-Herdr's pinned unstable SDK dependency rejects Intel Darwin; that export is
-omitted until a supported dependency baseline is established.
+The flake has one nixpkgs, locked at the revision nix-config's hosts run.
+`update-nixpkgs.sh` follows it in the daily scan, so a package is validated here
+on what the hosts build it with.
 
 Helium, previously the `default` export, was removed on 2026-10-12 after its
 last consumer replaced it with Brave Origin (nix-config#628). The flake no

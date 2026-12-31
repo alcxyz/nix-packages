@@ -14,7 +14,7 @@ let
   pname = "ghostty";
   version = "1.4.0";
 in
-if lib.hasPrefix "aarch64-darwin" system || lib.hasPrefix "x86_64-darwin" system then
+if lib.hasPrefix "aarch64-darwin" system then
   stdenvNoCC.mkDerivation {
     inherit pname version;
 
@@ -65,7 +65,6 @@ if lib.hasPrefix "aarch64-darwin" system || lib.hasPrefix "x86_64-darwin" system
       license = licenses.mit;
       platforms = [
         "aarch64-darwin"
-        "x86_64-darwin"
       ];
       mainProgram = "ghostty";
     };

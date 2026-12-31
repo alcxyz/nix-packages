@@ -26,7 +26,7 @@ let
       null;
 
   darwinAsset =
-    if lib.hasPrefix "aarch64-darwin" system || lib.hasPrefix "x86_64-darwin" system then {
+    if lib.hasPrefix "aarch64-darwin" system then {
       url =
         "https://download.live.ledger.com/ledger-live-desktop-${version}-mac.dmg";
 
@@ -113,7 +113,7 @@ else if darwinAsset != null then
       description = "Ledger Wallet - companion app for Ledger hardware wallets";
       homepage = "https://www.ledger.com/ledger-live";
       license = licenses.mit;
-      platforms = [ "aarch64-darwin" "x86_64-darwin" ];
+      platforms = [ "aarch64-darwin" ];
       mainProgram = "ledger-live";
     };
   }

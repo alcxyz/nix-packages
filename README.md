@@ -15,15 +15,15 @@ Then reference packages as `inputs.nix-packages.packages.${system}.<name>`.
 
 | Package | Description | Platforms |
 |---------|-------------|-----------|
-| [ghostty](https://ghostty.org) | Ghostty terminal emulator | `aarch64-darwin` `x86_64-darwin` |
+| [ghostty](https://ghostty.org) | Ghostty terminal emulator | `aarch64-darwin` |
 | [herdr](https://github.com/ogulcancelik/herdr) | Agent multiplexer that lives in your terminal | `x86_64-linux` `aarch64-linux` `aarch64-darwin` |
-| [kdash](https://github.com/kdash-rs/kdash) | Simple and fast dashboard for Kubernetes | `x86_64-linux` `aarch64-linux` `x86_64-darwin` `aarch64-darwin` |
+| [kdash](https://github.com/kdash-rs/kdash) | Simple and fast dashboard for Kubernetes | `x86_64-linux` `aarch64-linux` `aarch64-darwin` |
 | [t3code](https://github.com/pingdotgg/t3code) | T3 Code upstream published nightly | `x86_64-linux` |
 | `ai-stack-upstream` | Profile bundle of `t3code` with `claude-code`, `codex-cli` and `codex-app-server` | `x86_64-linux` |
 | [claude-code](https://github.com/anthropics/claude-code) | Agentic coding tool that lives in your terminal | all |
-| [codex-cli](https://github.com/openai/codex) | Lightweight coding agent that runs in your terminal | `x86_64-linux` `aarch64-linux` `x86_64-darwin` `aarch64-darwin` |
-| [codex-app-server](https://github.com/openai/codex) | Codex app server for GUI integrations | `x86_64-linux` `aarch64-linux` `x86_64-darwin` `aarch64-darwin` |
-| [workmux](https://github.com/raine/workmux) | Git worktrees and tmux windows for parallel development | `x86_64-linux` `aarch64-linux` `x86_64-darwin` `aarch64-darwin` |
+| [codex-cli](https://github.com/openai/codex) | Lightweight coding agent that runs in your terminal | `x86_64-linux` `aarch64-linux` `aarch64-darwin` |
+| [codex-app-server](https://github.com/openai/codex) | Codex app server for GUI integrations | `x86_64-linux` `aarch64-linux` `aarch64-darwin` |
+| [workmux](https://github.com/raine/workmux) | Git worktrees and tmux windows for parallel development | `x86_64-linux` `aarch64-linux` `aarch64-darwin` |
 | [ndrop](https://github.com/schweber/ndrop) | Scratchpad toggle helper for Wayland compositors | `x86_64-linux` |
 | [OpenZFS 7.1 snapshot](https://github.com/openzfs/zfs) | Pinned unreleased OpenZFS snapshot with Linux 7.1 support | `x86_64-linux` `aarch64-linux` |
 | [OpenZFS 7.3 candidate](pkgs/openzfs-7_3/default.nix) | Pinned development snapshot with accepted Linux 7.3 compatibility fixes and a local compatibility bound | `x86_64-linux` `aarch64-linux` |
@@ -86,7 +86,7 @@ hashes such as `hash = "sha256-";` are rejected by both the updater scripts and
 CI; see [ADR-0003](docs/adr/0003-fail-loud-automated-package-updates.md).
 
 CI on the shared runners runs cheap checks only: Go and script tests, lint,
-hash checks and Nix evaluation of every export on all four systems, without
+hash checks and Nix evaluation of every export on each exported system, without
 building. The only realisations are fixed-output fetches: updaters fetch to
 compute or check hashes. Validation evaluates with local builds disabled.
 Nothing on CI builds a package.

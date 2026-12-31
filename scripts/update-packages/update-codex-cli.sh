@@ -70,7 +70,6 @@ optional = metadata.get("optionalDependencies", {})
 expected = [
     "@openai/codex-linux-x64",
     "@openai/codex-linux-arm64",
-    "@openai/codex-darwin-x64",
     "@openai/codex-darwin-arm64",
 ]
 missing = [name for name in expected if name not in optional]

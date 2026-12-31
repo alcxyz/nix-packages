@@ -61,7 +61,6 @@ assets = {asset["name"]: asset["browser_download_url"] for asset in data["assets
 targets = [
     "x86_64-unknown-linux-musl",
     "aarch64-unknown-linux-musl",
-    "x86_64-apple-darwin",
     "aarch64-apple-darwin",
 ]
 
@@ -90,7 +89,6 @@ done < "$tmp_hashes"
 NEW_VERSION="$latest_version" \
 X86_64_LINUX_HASH="${target_hashes[x86_64-unknown-linux-musl]}" \
 AARCH64_LINUX_HASH="${target_hashes[aarch64-unknown-linux-musl]}" \
-X86_64_DARWIN_HASH="${target_hashes[x86_64-apple-darwin]}" \
 AARCH64_DARWIN_HASH="${target_hashes[aarch64-apple-darwin]}" \
 python3 - <<'PYEOF'
 import os
@@ -104,7 +102,6 @@ content = re.sub(r'(version = )"[^"]+"', rf'\g<1>"{os.environ["NEW_VERSION"]}"',
 replacements = {
     "x86_64-unknown-linux-musl": os.environ["X86_64_LINUX_HASH"],
     "aarch64-unknown-linux-musl": os.environ["AARCH64_LINUX_HASH"],
-    "x86_64-apple-darwin": os.environ["X86_64_DARWIN_HASH"],
     "aarch64-apple-darwin": os.environ["AARCH64_DARWIN_HASH"],
 }
 
@@ -125,7 +122,7 @@ PYEOF
 # (ADR-0003).
 echo "Fetching the codex-app-server source to check its hash..."
 for system_target in x86_64-linux:x86_64-unknown-linux-musl \
-  aarch64-linux:aarch64-unknown-linux-musl x86_64-darwin:x86_64-apple-darwin \
+  aarch64-linux:aarch64-unknown-linux-musl \
   aarch64-darwin:aarch64-apple-darwin; do
   pinned=$(nix eval --raw ".#packages.${system_target%%:*}.codex-app-server.src.outputHash")
   if [[ "$pinned" != "${target_hashes[${system_target#*:}]}" ]]; then

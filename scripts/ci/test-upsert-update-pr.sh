@@ -22,7 +22,8 @@ git clone -q "$tmp/owner/repo.git" "$tmp/work" 2>/dev/null
 cd "$tmp/work"
 mkdir pkgs
 echo old >pkgs/example
-git add pkgs
+echo old >flake.lock
+git add pkgs flake.lock
 git -c user.name=test -c user.email=test@invalid commit -q -m init
 git push -q origin HEAD:dev
 echo new >pkgs/example
@@ -43,6 +44,14 @@ run_upsert "file://$tmp" || status=$?
 [[ "$status" != 0 ]] || fail "expected the PR API call to fail against file://"
 git --git-dir="$tmp/owner/repo.git" rev-parse -q --verify refs/heads/update/example >/dev/null ||
   fail "update branch was not pushed: $(cat "$tmp/err")"
+git switch -q -C dev origin/dev
+echo new >flake.lock
+run_upsert "file://$tmp" || true
+[ "$(git --git-dir="$tmp/owner/repo.git" show update/example:flake.lock)" = new ] ||
+  fail "a change of flake.lock alone was not pushed: $(cat "$tmp/err")"
+git switch -q -C dev origin/dev
+echo new >pkgs/example
+run_upsert "file://$tmp" || true
 if git config --local --get-regexp 'extraheader' >/dev/null; then
   fail "an extraheader was written to the checkout's config"
 fi

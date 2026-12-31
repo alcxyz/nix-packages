@@ -59,25 +59,20 @@ hash_linux_x86=$(compute_sri \
   "https://github.com/raine/workmux/releases/download/v${v}/workmux-linux-amd64.tar.gz")
 hash_linux_arm=$(compute_sri \
   "https://github.com/raine/workmux/releases/download/v${v}/workmux-linux-arm64.tar.gz")
-hash_darwin_x86=$(compute_sri \
-  "https://github.com/raine/workmux/releases/download/v${v}/workmux-darwin-amd64.tar.gz")
 hash_darwin_arm=$(compute_sri \
   "https://github.com/raine/workmux/releases/download/v${v}/workmux-darwin-arm64.tar.gz")
 
 validate_sri "workmux linux x86_64" "$hash_linux_x86"
 validate_sri "workmux linux aarch64" "$hash_linux_arm"
-validate_sri "workmux darwin x86_64" "$hash_darwin_x86"
 validate_sri "workmux darwin aarch64" "$hash_darwin_arm"
 
 echo "Linux x86_64  hash: $hash_linux_x86"
 echo "Linux aarch64 hash: $hash_linux_arm"
-echo "Darwin x86_64 hash: $hash_darwin_x86"
 echo "Darwin arm64  hash: $hash_darwin_arm"
 
 NEW_VERSION="$v" \
 HASH_LINUX_X86="$hash_linux_x86" \
 HASH_LINUX_ARM="$hash_linux_arm" \
-HASH_DARWIN_X86="$hash_darwin_x86" \
 HASH_DARWIN_ARM="$hash_darwin_arm" \
 python3 - <<'PYEOF'
 import os
@@ -90,7 +85,6 @@ version = os.environ["NEW_VERSION"]
 hashes = {
     "workmux-linux-amd64": os.environ["HASH_LINUX_X86"],
     "workmux-linux-arm64": os.environ["HASH_LINUX_ARM"],
-    "workmux-darwin-amd64": os.environ["HASH_DARWIN_X86"],
     "workmux-darwin-arm64": os.environ["HASH_DARWIN_ARM"],
 }
 

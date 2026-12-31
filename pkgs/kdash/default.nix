@@ -14,10 +14,6 @@ let
       artifact = "kdash-aarch64-musl";
       hash = "sha256-NtVnvdSW4+RN/Be8lcp8L5Q4jXGPGGtNohpAVw18JvA=";
     };
-    x86_64-darwin = {
-      artifact = "kdash-macos";
-      hash = "sha256-ye7I32ol9KGyjemga0Lh9hfTE+BSHGysLodyesExFU0=";
-    };
     aarch64-darwin = {
       artifact = "kdash-macos-arm64";
       hash = "sha256-awqheCDUW74tNdAiNhZuYBicPaAHAV3yfur/g5IzRQY=";

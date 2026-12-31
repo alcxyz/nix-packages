@@ -55,7 +55,7 @@ if [ "$head_commit" != "$base_commit" ]; then
 fi
 
 git switch -C "$UPDATE_BRANCH"
-git add pkgs
+git add -- pkgs flake.lock
 
 git remote set-url origin "${FORGEJO_URL}/${FORGEJO_OWNER}/${FORGEJO_REPO}.git"
 auth_header=$(printf '%s:%s' "$FORGEJO_OWNER" "$FORGEJO_TOKEN" | base64 -w0)
@@ -86,7 +86,7 @@ if remote_ref=$(git ls-remote --heads origin "$UPDATE_BRANCH" | awk '{print $1}'
   fi
   if [ -n "$remote_ref" ]; then
     lease_args=("--force-with-lease=refs/heads/${UPDATE_BRANCH}:${remote_ref}")
-    if [ "$existing_update_pr" = "true" ] && git diff --cached --quiet "$remote_ref" -- pkgs; then
+    if [ "$existing_update_pr" = "true" ] && git diff --cached --quiet "$remote_ref" -- pkgs flake.lock; then
       if git merge-base --is-ancestor "origin/${BASE_BRANCH}" "$remote_ref"; then
         echo "Existing update PR for ${UPDATE_BRANCH} already contains these package changes and is based on current ${BASE_BRANCH}; skipping refresh."
         exit 0

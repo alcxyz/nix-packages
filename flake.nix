@@ -2,8 +2,12 @@
   description = "Custom packages and flake inputs";
 
   inputs = {
-    nixpkgs.url = "github:NixOS/nixpkgs/nixos-25.05";
-    nixpkgs-unstable.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # Locked at the revision nix-config's hosts run
+    # (scripts/update-packages/update-nixpkgs.sh), so a package is tested on
+    # what it is built with there.
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    # An alias for consumers that override both.
+    nixpkgs-unstable.follows = "nixpkgs";
     flake-utils.url = "github:numtide/flake-utils";
   };
 
@@ -11,8 +15,8 @@
     {
       self,
       nixpkgs,
-      nixpkgs-unstable,
       flake-utils,
+      ...
     }:
     let
       openzfs71Overlay =
@@ -26,17 +30,13 @@
     {
       overlays.openzfs-7-1 = openzfs71Overlay;
     }
-    // flake-utils.lib.eachDefaultSystem (
+    // flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" "aarch64-darwin" ] (
       system:
       let
         pkgs = import nixpkgs {
           inherit system;
           config.allowUnfree = true;
           overlays = [ openzfs71Overlay ];
-        };
-        unstablePkgs = import nixpkgs-unstable {
-          inherit system;
-          config.allowUnfree = true;
         };
         lib = pkgs.lib;
         isLinux = pkgs.stdenv.hostPlatform.isLinux;
@@ -54,6 +54,7 @@
           deck = pkgs.callPackage ./tools/deck { };
           desk = pkgs.callPackage ./tools/desk { };
           git-identity-guard = pkgs.callPackage ./tools/git-identity-guard { };
+          herdr = pkgs.callPackage ./pkgs/herdr { };
           kdash = pkgs.callPackage ./pkgs/kdash { };
           claude-code = pkgs.callPackage ./pkgs/claude-code { };
           codex-app-server = pkgs.callPackage ./pkgs/codex-app-server { };
@@ -70,17 +71,6 @@
           lib.optionalAttrs
             (builtins.elem system [
               "x86_64-linux"
-              "aarch64-linux"
-              "aarch64-darwin"
-            ])
-            {
-              # The pinned unstable Darwin SDK dependency does not support Intel.
-              herdr = unstablePkgs.callPackage ./pkgs/herdr { };
-            }
-        //
-          lib.optionalAttrs
-            (builtins.elem system [
-              "x86_64-linux"
               "aarch64-darwin"
             ])
             {
@@ -90,11 +80,8 @@
           ghostty = pkgs.callPackage ./pkgs/ghostty { };
         }
         // lib.optionalAttrs (system == "x86_64-linux") {
-          t3code = unstablePkgs.callPackage ./pkgs/t3code {
-            inherit (allPackages) claude-code codex-cli;
-            # Keep the unstable gh that t3code wrapped before, which the
-            # exported gh-app-gh cannot use: unstable has no Intel Darwin gh.
-            gh-app-gh = allPackages.gh-app-gh.override { inherit (unstablePkgs) gh; };
+          t3code = pkgs.callPackage ./pkgs/t3code {
+            inherit (allPackages) claude-code codex-cli gh-app-gh;
           };
           # Profile-installable AI stack, so consumers can update T3 and its
           # providers without rebuilding anything else.
@@ -122,22 +109,11 @@
             nixpkgsPath = pkgs.path;
             tests = { };
           };
-          forgejo-runner-cancellation = unstablePkgs.callPackage ./pkgs/forgejo-runner-cancellation { };
+          forgejo-runner-cancellation = pkgs.callPackage ./pkgs/forgejo-runner-cancellation { };
           forgejo-runner-orphan-check = pkgs.callPackage ./tools/forgejo-runner-orphan-check { };
           ndrop = pkgs.callPackage ./pkgs/ndrop { };
           inherit (pkgs) openzfs_7_1;
-          stash = pkgs.callPackage ./pkgs/stash {
-            # The updater validates both consumer fetcher formats even when
-            # the stable package itself still uses the version 2 fetcher.
-            pnpmDepsV3Fetcher =
-              args:
-              unstablePkgs.fetchPnpmDeps (
-                args
-                // {
-                  pnpm = unstablePkgs.pnpm_10;
-                }
-              );
-          };
+          stash = pkgs.callPackage ./pkgs/stash { };
           zfs-auto-unlock = pkgs.callPackage ./tools/zfs-auto-unlock { };
           devlog = pkgs.callPackage ./tools/devlog { };
         };
