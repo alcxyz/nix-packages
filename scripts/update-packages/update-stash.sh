@@ -49,7 +49,6 @@ data.update({
     "gitHash": git_hash,
     "srcHash": src_hash,
     "pnpmHash": fake_hash,
-    "pnpmHashV3": fake_hash,
     "vendorHash": fake_hash,
 })
 open(path, "w").write(json.dumps(data, indent=2) + "\n")
@@ -61,19 +60,17 @@ PYEOF
 # Fetch the source first, so a wrong source hash fails here instead of being
 # reported by the dependency fetches below.
 realise_fetch_only .#stash.src "$src_hash"
-for pair in 'pnpmHash frontendDepsV2' 'pnpmHashV3 frontendDepsV3'; do
-  read -r pnpm_field fetcher <<<"$pair"
-  pnpm_hash=$(collect_fod_hash ".#stash.$fetcher" "$pnpm_field")
-  python3 - "$VERSION_FILE" "$pnpm_hash" "$pnpm_field" <<'PYEOF'
+pnpm_hash=$(collect_fod_hash .#stash.frontend.pnpmDeps pnpmHash)
+python3 - "$VERSION_FILE" "$pnpm_hash" <<'PYEOF'
 import json
 import sys
-path, value, field = sys.argv[1:]
+
+path, pnpm_hash = sys.argv[1:]
 data = json.load(open(path))
-data[field] = value
+data["pnpmHash"] = pnpm_hash
 open(path, "w").write(json.dumps(data, indent=2) + "\n")
 PYEOF
-  realise_fetch_only ".#stash.$fetcher" "$pnpm_hash"
-done
+realise_fetch_only .#stash.frontend.pnpmDeps "$pnpm_hash"
 
 vendor_hash=$(collect_fod_hash .#stash.goModules vendorHash)
 python3 - "$VERSION_FILE" "$vendor_hash" <<'PYEOF'

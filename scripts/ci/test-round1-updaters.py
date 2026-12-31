@@ -30,20 +30,20 @@ elif name == 'nix':
         attr = next(arg for arg in args if arg.startswith('.#'))
         if attr.endswith('.outputHash'):
             data = json.loads(pathlib.Path('pkgs/stash/version.json').read_text())
-            field = 'srcHash' if '.src.' in attr else 'pnpmHashV3' if 'V3' in attr else 'pnpmHash'
+            field = 'srcHash' if '.src.' in attr else 'pnpmHash'
             print(data[field])
         else: print('/nix/store/synthetic.drv')
     elif args[0] == 'build':
         if '--dry-run' in args: sys.exit(0)
         if '-L' in args:
-            if os.environ.get('FAIL_STEP') == 'v3' and any('frontendDepsV3' in arg for arg in args): sys.exit(13)
+            if os.environ.get('FAIL_STEP') == 'pnpm' and any('pnpmDeps' in arg for arg in args): sys.exit(13)
             print('got: ' + os.environ['TEST_SRI'], file=sys.stderr)
             sys.exit(1)
     else: sys.exit(99)
 '''
 
 for tool in ('ledger-live', 'zen-browser', 'stash'):
-    for failure in ('none', 'eval') + (('v3',) if tool == 'stash' else ()):
+    for failure in ('none', 'eval') + (('pnpm',) if tool == 'stash' else ()):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'scripts/update-packages').mkdir(parents=True)
@@ -51,7 +51,7 @@ for tool in ('ledger-live', 'zen-browser', 'stash'):
             for script in (f'update-{tool}.sh', 'fod-hash.sh'):
                 shutil.copy(ROOT / 'scripts/update-packages' / script, root / 'scripts/update-packages' / script)
             if tool == 'stash':
-                (root / 'pkgs/stash/version.json').write_text(json.dumps(dict(version='1.0', gitHash='old', srcHash=SRI, pnpmHash='stale-v2', pnpmHashV3='stale-v3', vendorHash='old')))
+                (root / 'pkgs/stash/version.json').write_text(json.dumps(dict(version='1.0', gitHash='old', srcHash=SRI, pnpmHash='stale', vendorHash='old')))
             else:
                 shutil.copy(ROOT / f'pkgs/{tool}/default.nix', root / f'pkgs/{tool}/default.nix')
             (root / 'bin').mkdir()
@@ -67,10 +67,9 @@ for tool in ('ledger-live', 'zen-browser', 'stash'):
             calls = (root / 'calls').read_text()
             if tool == 'stash' and failure == 'none':
                 data = json.loads((root / 'pkgs/stash/version.json').read_text())
-                assert data['pnpmHash'] == SRI and data['pnpmHashV3'] == SRI
-                for fetcher in ('frontendDepsV2', 'frontendDepsV3'):
-                    assert f'build -L --no-link .#stash.{fetcher}' in calls
-                    assert f'build --no-link .#stash.{fetcher}' in calls
+                assert data['pnpmHash'] == SRI
+                assert 'build -L --no-link .#stash.frontend.pnpmDeps' in calls
+                assert 'build --no-link .#stash.frontend.pnpmDeps' in calls
             if tool != 'stash':
                 assert 'nix build' not in calls
                 assert f'nix eval --raw .#packages.x86_64-linux.{tool}.drvPath' in calls

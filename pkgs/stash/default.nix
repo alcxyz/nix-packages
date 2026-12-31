@@ -1,16 +1,12 @@
 {
   buildGoModule,
-  buildGo126Module ? null,
-  go,
   fetchFromGitHub,
-  fetchPnpmDeps ? null,
-  pnpmDepsV3Fetcher ? fetchPnpmDeps,
+  fetchPnpmDeps,
   lib,
   nixosTests,
   nodejs,
   pnpm_10,
-  pnpmConfigHook ? null,
-  stash,
+  pnpmConfigHook,
   stdenv,
   testers,
 }:
@@ -18,29 +14,14 @@ let
   inherit (lib.importJSON ./version.json)
     gitHash
     pnpmHash
-    pnpmHashV3
     srcHash
     vendorHash
     version
     ;
 
   pname = "stash";
-  useTopLevelPnpmFetcher = fetchPnpmDeps != null;
-  pnpmDepsFetcher = if useTopLevelPnpmFetcher then fetchPnpmDeps else pnpm_10.fetchDeps;
-  pnpmHook = if pnpmConfigHook == null then pnpm_10.configHook else pnpmConfigHook;
-
-  # Stash 0.31.1 vendors golang.org/x/tools v0.38.0, whose package loader
-  # fails under Go 1.27, so `go generate` (gqlgen) stops with "package
-  # "context" without types". Stash 0.32.0 vendors v0.44.0. Build 0.31.1
-  # with Go 1.26 while the default Go is 1.27 or newer; the next update
-  # drops this, then remove it.
-  buildStash =
-    if version == "0.31.1" && lib.versionAtLeast go.version "1.27" && buildGo126Module != null then
-      buildGo126Module
-    else
-      buildGoModule;
 in
-buildStash (
+buildGoModule (
   finalAttrs:
   let
     frontend = stdenv.mkDerivation (final: {
@@ -48,20 +29,16 @@ buildStash (
       inherit (finalAttrs) version gitHash;
       src = "${finalAttrs.src}/ui/v2.5";
 
-      pnpmDeps = pnpmDepsFetcher (
-        {
-          inherit (final) pname version src;
-          fetcherVersion = if useTopLevelPnpmFetcher then 3 else 2;
-          hash = if useTopLevelPnpmFetcher then finalAttrs.pnpmHashV3 else finalAttrs.pnpmHash;
-        }
-        // lib.optionalAttrs useTopLevelPnpmFetcher {
-          pnpm = pnpm_10;
-        }
-      );
+      pnpmDeps = fetchPnpmDeps {
+        inherit (final) pname version src;
+        pnpm = pnpm_10;
+        fetcherVersion = 3;
+        hash = finalAttrs.pnpmHash;
+      };
 
       nativeBuildInputs = [
         nodejs
-        pnpmHook
+        pnpmConfigHook
         pnpm_10
       ];
 
@@ -104,7 +81,6 @@ buildStash (
       version
       gitHash
       pnpmHash
-      pnpmHashV3
       vendorHash
       ;
 
@@ -158,26 +134,10 @@ buildStash (
 
     passthru = {
       inherit frontend;
-      frontendDepsV2 = pnpm_10.fetchDeps {
-        inherit (frontend) pname version src;
-        fetcherVersion = 2;
-        hash = finalAttrs.pnpmHash;
-      };
-      frontendDepsV3 =
-        if pnpmDepsV3Fetcher == null then
-          throw "Stash hash refresh requires the version 3 pnpm fetcher"
-        else
-          pnpmDepsV3Fetcher {
-            inherit (frontend) pname version src;
-            pnpm = pnpm_10;
-            fetcherVersion = 3;
-            hash = finalAttrs.pnpmHashV3;
-          };
-      updateScript = ./update.py;
       tests = {
         inherit (nixosTests) stash;
         version = testers.testVersion {
-          package = stash;
+          package = finalAttrs.finalPackage;
           version = "v${finalAttrs.version} (${finalAttrs.gitHash}) - Unofficial Build - 1970-01-01 00:00:00";
         };
       };
@@ -195,7 +155,6 @@ buildStash (
       platforms = [
         "x86_64-linux"
         "aarch64-linux"
-        "x86_64-darwin"
         "aarch64-darwin"
       ];
     };
