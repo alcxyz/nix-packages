@@ -35,11 +35,12 @@ class ProbeTests(unittest.TestCase):
         self.addCleanup(self.environment.stop)
 
     def responses(self, upstream=NEW, pending=None, open_pr=True):
-        pr = {"state": "open", "base": {"ref": "dev"},
-              "head": {"ref": probe.BRANCH, "sha": SHA}}
+        pr = {"state": "open", "base": {"ref": "dev", "repo_id": 1},
+              "head": {"ref": probe.BRANCH, "sha": SHA, "repo_id": 1}}
+        fork = pr | {"head": pr["head"] | {"repo_id": 2}}
         def get(url):
             if url.endswith("/pulls?state=open&base=dev&limit=100&page=1"):
-                return [pr] if open_pr else [pr | {"state": "closed"}]
+                return [fork, pr] if open_pr else [fork, pr | {"state": "closed"}]
             if "/contents/" in url:
                 name = next(name for name, (path, _) in probe.PACKAGES.items() if path in url)
                 value = (pending or OLD)[name]

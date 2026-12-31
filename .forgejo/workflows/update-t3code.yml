@@ -52,6 +52,7 @@ jobs:
       - name: Update the pin
         id: update
         env:
+          FORGEJO_TOKEN: ${{ secrets.PACKAGE_UPDATE_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.UPSTREAM_GITHUB_TOKEN }}
         run: python3 scripts/update-packages/update-t3code.py
 
@@ -71,6 +72,6 @@ jobs:
           BODY_NAME: T3 Code
           VERSION: ${{ steps.update.outputs.version }}
           UPSTREAM_URL: "https://github.com/pingdotgg/t3code/releases/tag/v${{ steps.update.outputs.version }}"
-          # Leave an open update for the same release, and its review, alone.
-          EXISTING_UPDATE_PR: "true"
+          EXISTING_UPDATE_PR: ${{ steps.update.outputs.existing_update_pr }}
+          EXISTING_UPDATE_HEAD: ${{ steps.update.outputs.existing_update_head }}
         run: scripts/forgejo/upsert-update-pr.sh

@@ -100,6 +100,8 @@ def open_bundle_pr(get=fetch_json):
             if pr.get("state") == "open"
             and (pr.get("base") or {}).get("ref") == "dev"
             and (pr.get("head") or {}).get("ref") == BRANCH
+            # A fork can have a branch of the same name.
+            and pr["head"]["repo_id"] == pr["base"]["repo_id"]
         )
         if len(pulls) < 100:
             break

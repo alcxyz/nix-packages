@@ -92,7 +92,7 @@ pr_json() {
     mergeable=false
   fi
 
-  printf '{"number":%s,"title":"update %s","head":{"ref":"update/pkg-%s","sha":"%s"},"base":{"ref":"dev","sha":"%s"},"merge_base":"%s","mergeable":%s}' \
+  printf '{"number":%s,"title":"update %s","head":{"ref":"update/pkg-%s","sha":"%s","repo_id":1},"base":{"ref":"dev","sha":"%s","repo_id":1},"merge_base":"%s","mergeable":%s}' \
     "$number" "$number" "$number" "$head" "$base" "$merge_base" "$mergeable"
 }
 
@@ -111,7 +111,8 @@ check_merge_payload() {
 
 case "$method $url" in
   "GET "*'/pulls?state=open&base=dev&limit=100')
-    items=()
+    # A fork's update branch, which the queue must neither read nor merge.
+    items=('{"number":3,"head":{"ref":"update/pkg-1","sha":"head-3","repo_id":2},"base":{"ref":"dev","repo_id":1}}')
     order=(2 1)
     [[ "${MOCK_QUEUE_CASE:-default}" == stale_first ]] && order=(1 2)
     for number in "${order[@]}"; do

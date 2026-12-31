@@ -17,6 +17,7 @@ import urllib.request
 
 REPOSITORY = "pingdotgg/t3code"
 PIN_PATH = "pkgs/t3code/source.json"
+UPDATE_BRANCH = "update/t3code"
 PREVIEW_SOURCE = "apps/server/src/preview/PreviewBrowser.ts"
 VERSION = r"(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)"
 NIGHTLY = VERSION + r"-nightly\.(\d{8})\.(\d+)"
@@ -136,13 +137,39 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise urllib.error.HTTPError(req.full_url, code, "T3 discovery refuses redirects", headers, fp)
 
 
-def github(path, accept="application/vnd.github+json"):
+def fetch(url, accept, authorization=None):
     headers = {"Accept": accept, "User-Agent": "t3code-package-updater"}
-    if os.environ.get("GITHUB_TOKEN"):
-        headers["Authorization"] = "Bearer " + os.environ["GITHUB_TOKEN"]
-    request = urllib.request.Request(f"https://api.github.com/repos/{REPOSITORY}/{path}", headers=headers)
+    if authorization:
+        headers["Authorization"] = authorization
+    request = urllib.request.Request(url, headers=headers)
     with urllib.request.build_opener(NoRedirect()).open(request, timeout=60) as response:
         return response.read()
+
+
+def github(path, accept="application/vnd.github+json"):
+    token = os.environ.get("GITHUB_TOKEN")
+    return fetch(f"https://api.github.com/repos/{REPOSITORY}/{path}", accept, token and "Bearer " + token)
+
+
+def forgejo(path):
+    url, owner, name = (os.environ[key] for key in ("FORGEJO_URL", "FORGEJO_OWNER", "FORGEJO_REPO"))
+    return json.loads(fetch(f"{url.rstrip('/')}/api/v1/repos/{owner}/{name}/{path}", "application/json",
+                            "token " + os.environ["FORGEJO_TOKEN"]))
+
+
+def pending_update(get=forgejo):
+    """The version and head commit of the open update PR, or None without one."""
+    page = 1
+    while pulls := get(f"pulls?state=open&limit=50&page={page}"):
+        for pull in pulls:
+            head = pull["head"]
+            # A fork's branch of the same name is not our update.
+            ours = head["repo_id"] == pull["base"]["repo_id"]
+            if ours and pull["base"]["ref"] == "dev" and head["ref"] == UPDATE_BRANCH:
+                content = get(f"contents/{PIN_PATH}?ref={head['sha']}")["content"]
+                return validate_version(json.loads(base64.b64decode(content))["version"]), head["sha"]
+        page += 1
+    return None
 
 
 def discover(get=github):
@@ -164,11 +191,14 @@ def build_pin(release, get=github):
     return validate_pin({"version": version, **release_hashes(release), "previewBrowser": preview_browser(text)})
 
 
-def decide(installed, version):
-    """Whether upstream is ahead of the installed version. Going back is refused."""
-    if upstream_version_tuple(version) < upstream_version_tuple(installed):
-        raise ValueError("upstream T3 version regression")
-    return version != installed
+def decide(installed, pending, version):
+    """Whether upstream is ahead of both the installed version and the open
+    update. Going back is refused, so an incomplete newer release cannot
+    replace either with an older one."""
+    for known in (installed, pending):
+        if known is not None and upstream_version_tuple(version) < upstream_version_tuple(known):
+            raise ValueError(f"upstream T3 version regression from {known} to {version}")
+    return version not in (installed, pending)
 
 
 def main():
@@ -177,12 +207,18 @@ def main():
     installed = json.loads(Path(PIN_PATH).read_text())["version"]
     release = discover()
     version = release["tag_name"][1:]
-    updated = decide(installed, version) or os.environ.get("FORCE_UPDATE") == "true"
+    # Only the scan has the forge token. Somebody who names a version means it.
+    named = "T3CODE_VERSION" in os.environ
+    pending, head = (not named and os.environ.get("FORGEJO_TOKEN") and pending_update()) or (None, "")
+    updated = named or decide(installed, pending, version)
     if updated:
         write_pin(PIN_PATH, build_pin(release))
-    print(f"T3 Code {installed} -> {version}" if updated else "Already up to date.")
+    waiting = f"; {pending} waits in an open pull request" if pending else ""
+    print((f"T3 Code {installed} -> {version}" if updated else "Nothing to update") + waiting)
     with open(os.environ.get("GITHUB_OUTPUT", os.devnull), "a") as output:
         print(f"updated={str(updated).lower()}", file=output)
+        print(f"existing_update_pr={str(pending is not None).lower()}", file=output)
+        print(f"existing_update_head={head}", file=output)
         if updated:
             print(f"version={version}", file=output)
 

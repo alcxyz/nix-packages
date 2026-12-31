@@ -78,6 +78,12 @@ unset auth_header auth_key
 
 lease_args=()
 if remote_ref=$(git ls-remote --heads origin "$UPDATE_BRANCH" | awk '{print $1}'); then
+  # A caller that has read the open update names the commit it read, so that
+  # commits pushed since then are never overwritten.
+  if [ -n "${EXISTING_UPDATE_HEAD:-}" ] && [ "$remote_ref" != "$EXISTING_UPDATE_HEAD" ]; then
+    echo "${UPDATE_BRANCH} moved from ${EXISTING_UPDATE_HEAD} to ${remote_ref:-nothing} during this run; leaving it for the next one." >&2
+    exit 1
+  fi
   if [ -n "$remote_ref" ]; then
     lease_args=("--force-with-lease=refs/heads/${UPDATE_BRANCH}:${remote_ref}")
     if [ "$existing_update_pr" = "true" ] && git diff --cached --quiet "$remote_ref" -- pkgs; then
@@ -149,7 +155,8 @@ import sys
 target = os.environ["UPDATE_BRANCH"]
 for pr in json.load(open(sys.argv[1])):
     head = pr.get("head") or {}
-    if head.get("ref") == target or head.get("label", "").endswith(":" + target):
+    # A fork can have a branch of the same name.
+    if head.get("ref") == target and head["repo_id"] == pr["base"]["repo_id"]:
         print(pr.get("number", pr.get("index")))
         break
 PY

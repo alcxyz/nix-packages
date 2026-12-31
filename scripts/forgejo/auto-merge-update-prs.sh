@@ -36,10 +36,12 @@ mapfile -t required_contexts <<<"$REQUIRED_STATUS_CONTEXTS"
 blocked_updates=()
 stale_updates=()
 
+# Anyone may name a branch update/* in a fork, so only this repository's count.
 mapfile -t candidates < <(
   jq -r --arg base "$BASE_BRANCH" '
     .[]
     | select(.base.ref == $base)
+    | select(.head.repo_id == .base.repo_id)
     | select(.head.ref | startswith("update/"))
     | .number // .index
   ' "$pulls_json"
@@ -218,7 +220,7 @@ curl -fsS -K "$api_auth" \
   -o "$pulls_json"
 
 remaining_updates="$(jq -r --arg base "$BASE_BRANCH" \
-  '[.[] | select(.base.ref == $base) | select(.head.ref | startswith("update/"))] | length' \
+  '[.[] | select(.base.ref == $base) | select(.head.repo_id == .base.repo_id) | select(.head.ref | startswith("update/"))] | length' \
   "$pulls_json")"
 if [ "$remaining_updates" != "0" ]; then
   echo "Package update PRs appeared while the queue was being processed; a later pass will continue." >&2

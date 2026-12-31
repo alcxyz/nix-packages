@@ -50,6 +50,20 @@ if grep -rq 'test-token-value' .git/config; then
   fail "the token was written to the checkout's config"
 fi
 
+# A caller that read an older commit of the open update must not replace it.
+updated=$(git --git-dir="$tmp/owner/repo.git" rev-parse refs/heads/update/example)
+git switch -q -C dev origin/dev
+echo newer >pkgs/example
+EXISTING_UPDATE_HEAD=$(git rev-parse origin/dev) run_upsert "file://$tmp" && fail "a moved update branch was accepted"
+grep -q 'moved from' "$tmp/err" || fail "the moved update branch was not reported: $(cat "$tmp/err")"
+[ "$(git --git-dir="$tmp/owner/repo.git" rev-parse refs/heads/update/example)" = "$updated" ] ||
+  fail "the moved update branch was overwritten"
+git switch -q -C dev origin/dev --discard-changes
+echo newer >pkgs/example
+EXISTING_UPDATE_HEAD=$updated run_upsert "file://$tmp" || true
+[ "$(git --git-dir="$tmp/owner/repo.git" rev-parse refs/heads/update/example)" != "$updated" ] ||
+  fail "the inspected update branch was not refreshed: $(cat "$tmp/err")"
+
 # Over HTTP, with a checkout-style job token persisted for the whole forge,
 # every request must carry exactly one Authorization header: the update
 # credential. The forge answers 404, so the push itself fails.

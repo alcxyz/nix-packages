@@ -7,8 +7,10 @@ compiled or patched here.
 
 `source.json` pins the published upstream nightly: its version, the hash of
 both files and the preview browser that release uses. The six-hourly T3 scan
-moves it to the newest nightly. To do the same by hand from the repository
-root, or to pin another release with `T3CODE_VERSION`:
+moves it to the newest nightly and leaves an open update for the same release
+alone. It would also undo a rollback, so disable the scan's workflow until a
+fixed nightly is out. To do the same by hand from the repository root, or to pin
+any release, older ones included, with `T3CODE_VERSION`:
 
 ```sh
 python3 scripts/update-packages/update-t3code.py
@@ -16,10 +18,10 @@ T3CODE_VERIFY_ALWAYS=true GITHUB_BASE_REF=dev scripts/ci/verify-t3code-providers
 ```
 
 The hashes come from upstream: GitHub's digest of each release file, and the
-browser pin in T3's source. The second command builds the package, starts the
-server for its version and checks that it uses the packaged Claude Code and
-Codex CLI. The local package promoter does the same for unattended updates. CI
-only evaluates (ADR-0003).
+browser pin in T3's source. The second command builds the package, runs
+`t3 --version` and checks that the package refers to the packaged Claude Code
+and Codex CLI. It does not start a server. The local package promoter does the
+same for unattended updates. CI only evaluates (ADR-0003).
 
 ## Preview browser
 
