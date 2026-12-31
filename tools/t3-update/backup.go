@@ -96,7 +96,10 @@ func (h *host) backup(ctx context.Context, directory string, instances []Instanc
 	if err := os.Rename(partial, directory); err != nil {
 		return errors.Join(err, os.RemoveAll(partial))
 	}
-	return h.flush(ctx)
+	if err := h.flush(ctx); err != nil {
+		return errors.Join(err, os.RemoveAll(directory))
+	}
+	return nil
 }
 
 func (h *host) copyDatabases(ctx context.Context, directory string, instances []Instance) error {
@@ -133,8 +136,10 @@ func (h *host) removeBackup(ctx context.Context, directory string) error {
 func verify(ctx context.Context, directory string, instances []Instance) error {
 	for _, instance := range instances {
 		path := filepath.Join(directory, instance.Unit, database)
-		if _, err := os.Stat(path); err != nil {
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
 			continue
+		} else if err != nil {
+			return err
 		}
 		text, err := output(ctx, "nice", "sqlite3", path, "PRAGMA quick_check(1);")
 		if err != nil {
@@ -147,8 +152,9 @@ func verify(ctx context.Context, directory string, instances []Instance) error {
 	return nil
 }
 
-// prune removes all but the newest complete backups, and incomplete ones.
-func (h *host) prune(ctx context.Context) error {
+// prune removes incomplete backups and all complete ones but the newest and
+// this update's own, which has an earlier name if the clock went back.
+func (h *host) prune(ctx context.Context, own string) error {
 	entries, err := os.ReadDir(h.config.BackupDir)
 	if err != nil {
 		return err
@@ -158,6 +164,9 @@ func (h *host) prune(ctx context.Context) error {
 		stamp, ours := strings.CutPrefix(entry.Name(), backupPrefix)
 		stamp, partial := strings.CutSuffix(stamp, partialSuffix)
 		if _, err := time.Parse(backupTime, stamp); !ours || err != nil || !entry.IsDir() {
+			continue
+		}
+		if entry.Name() == filepath.Base(own) {
 			continue
 		}
 		if !partial {

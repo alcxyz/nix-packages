@@ -29,6 +29,23 @@ echo "$*" >> "$FAKE/calls"
 [ "$1" = --user ] && shift
 case "$1" in
 show)
+  if [ "$2" = off.service ]; then
+    case "$3" in
+    --property=ActiveState) cat "$FAKE/off" ;;
+    *) echo 0 ;;
+    esac
+    # Somebody starts it right after this answer. It works a little and ends,
+    # now or after the copy.
+    echo >> "$FAKE/off-shows"
+    if [ "$(wc -l < "$FAKE/off-shows")" = "$(cat "$FAKE/off-start-after")" ]; then
+      if [ -e "$FAKE/off-until-copied" ]; then
+        echo active > "$FAKE/off"
+      else
+        sqlite3 "$FAKE/other/userdata/statev2.sqlite" "CREATE TABLE work (x)"
+      fi
+    fi
+    exit
+  fi
   case "$3" in
   --property=ActiveState) cat "$FAKE/state" ;;
   --property=NRestarts)
@@ -143,6 +160,8 @@ func newFixture(t *testing.T) *fixture {
 	write(t, f.path("old/bin/t3"), "#!/bin/sh\necho t3 v"+oldVersion+"\n", 0o755)
 	write(t, f.path("new/bin/t3"), "#!/bin/sh\necho t3 v"+newVersion+"\n", 0o755)
 	write(t, f.path("state"), "active\n", 0o644)
+	write(t, f.path("off"), "inactive\n", 0o644)
+	write(t, f.path("off-start-after"), "never\n", 0o644)
 	write(t, f.path("restarts"), "0\n", 0o644)
 	write(t, f.path("pid"), "42\n", 0o644)
 	write(t, f.path("calls"), "", 0o644)
@@ -174,6 +193,7 @@ func newFixture(t *testing.T) *fixture {
 	})
 	f.proc = f.path("proc")
 	f.client.Transport = f
+	f.tick = 0
 	f.settle, f.startLimit, f.poll = 20*time.Millisecond, 10*time.Second, 5*time.Millisecond
 	return f
 }
@@ -619,6 +639,51 @@ func TestBusyServerIsLeftAlone(t *testing.T) {
 	}
 }
 
+// Flushing the disk can take long, and work can arrive meanwhile.
+func TestWorkThatArrivesLateIsLeftAlone(t *testing.T) {
+	f := newFixture(t)
+	real, err := exec.LookPath("sqlite3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, f.path("bin/sync"), fmt.Sprintf(`#!/bin/sh
+[ -e "$FAKE/late" ] || %s "$FAKE/base/userdata/statev2.sqlite" "INSERT INTO orchestration_v2_projection_runs VALUES ('running', '{}')"
+touch "$FAKE/late"
+`, real), 0o755)
+	var busy busyError
+	if err := f.switchTo(context.Background(), f.path("new"), true); !errors.As(err, &busy) {
+		t.Fatalf("error: %v", err)
+	}
+	f.expect(t, "old", "active", false)
+	if f.calls(t, "stop") != 0 {
+		t.Error("the server was stopped")
+	}
+	if note, err := f.readUnfinished(); note != "" || err != nil {
+		t.Errorf("a note is left: %v %v", note, err)
+	}
+}
+
+// A note that may be left ends every later run, so this is no "try later".
+func TestNoteThatStaysIsNotBusy(t *testing.T) {
+	f := newFixture(t)
+	f.addOff(t)
+	write(t, f.path("off"), "deactivating\n", 0o644)
+	flush, err := os.ReadFile(f.path("bin/sync"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The third flush is the first one after the note is complete.
+	write(t, f.path("bin/sync"), strings.Replace(string(flush), "exec",
+		`echo >> "$FAKE/flushes"; [ "$(wc -l < "$FAKE/flushes")" -ge 3 ] && exit 1`+"\nexec", 1), 0o755)
+	var busy busyError
+	if err := f.switchTo(context.Background(), f.path("new"), true); err == nil || errors.As(err, &busy) {
+		t.Fatalf("error: %v", err)
+	}
+	if note, _ := f.readUnfinished(); note == "" {
+		t.Error("the test left no note")
+	}
+}
+
 func TestBypassedIdleCheck(t *testing.T) {
 	f := newFixture(t)
 	f.sql(t, f.database(), `INSERT INTO orchestration_v2_projection_runs VALUES ('running', '{}')`)
@@ -722,22 +787,264 @@ func TestServerWithoutAVersionIsLeftAlone(t *testing.T) {
 
 func TestStoppedServerStaysStopped(t *testing.T) {
 	f := newFixture(t)
+	// There is no server to wait for.
+	f.settle, f.startLimit = 100*time.Millisecond, 50*time.Millisecond
 	write(t, f.path("state"), "inactive\n", 0o644)
 	if err := f.switchTo(context.Background(), f.path("new"), true); err != nil {
 		t.Fatal(err)
 	}
 	f.expect(t, "new", "inactive", false)
+	if f.calls(t, "start") != 0 {
+		t.Error("something was started")
+	}
+	f.savedOnce(t, unitName)
+}
+
+// The next start of a server that is off changes its database as well.
+func TestStoppedServerIsSavedWithTheOthers(t *testing.T) {
+	f := newFixture(t)
+	off := f.addOff(t)
+	if err := f.switchTo(context.Background(), f.path("new"), true); err != nil {
+		t.Fatal(err)
+	}
+	f.expect(t, "new", "active", true)
+	f.savedOnce(t, unitName)
+	f.savedOnce(t, off.Unit)
+	calls, _ := os.ReadFile(f.path("calls"))
+	for _, call := range strings.Split(string(calls), "\n") {
+		if strings.Contains(call, off.Unit) && !strings.HasPrefix(call, "--user show ") && !strings.HasPrefix(call, "cp ") {
+			t.Errorf("the server that is off was touched: %s", call)
+		}
+	}
+}
+
+// Whenever a server that was off runs before the last look at it, the update
+// either has its work in the backup or does not happen.
+func TestStartAtAnyMomentIsSavedOrRefused(t *testing.T) {
+	updated, refused := 0, 0
+	for _, untilCopied := range []bool{false, true} {
+		for moment := 1; ; moment++ {
+			f := newFixture(t)
+			off := f.addOff(t)
+			write(t, f.path("off-start-after"), fmt.Sprintln(moment), 0o644)
+			if untilCopied {
+				write(t, f.path("off-until-copied"), "", 0o644)
+				write(t, f.path("bin/cp"), strings.Replace(f.read(t, "bin/cp"), "exec ", "", 1)+untilCopy, 0o755)
+			}
+			err := f.switchTo(context.Background(), f.path("new"), true)
+			if moment >= strings.Count(f.read(t, "off-shows"), "\n") {
+				break
+			}
+			if err != nil {
+				refused++
+				f.expect(t, "old", "active", false)
+				f.nothingLeft(t)
+				continue
+			}
+			updated++
+			saved, _ := filepath.Glob(f.path("backups/t3-update-*/" + off.Unit + "/" + database))
+			if len(saved) != 1 || f.sql(t, saved[0], "SELECT count(*) FROM sqlite_master WHERE name = 'work'") != "1" {
+				t.Errorf("started after look %d (until copied: %v): its work is not in the backup", moment, untilCopied)
+			}
+		}
+	}
+	if updated == 0 || refused == 0 {
+		t.Errorf("updated %d times and refused %d times, want both", updated, refused)
+	}
+}
+
+// untilCopy goes after a cp. It makes a server that was started work and end
+// once its database is copied. systemd then answers as if it never ran.
+const untilCopy = `
+case "$*" in *"$FAKE/other/"*)
+  if [ "$(cat "$FAKE/off")" = active ]; then
+    echo inactive > "$FAKE/off"
+    sqlite3 "$FAKE/other/userdata/statev2.sqlite" "CREATE TABLE work (x)"
+  fi ;;
+esac
+`
+
+func (f *fixture) read(t *testing.T, name string) string {
+	t.Helper()
+	text, err := os.ReadFile(f.path(name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(text)
+}
+
+// On a file system with coarse times, a write right after the first reading
+// looks like none. The copy has to begin late enough to include it.
+func TestCopyWaitsForTheFileTimes(t *testing.T) {
+	f := newFixture(t)
+	f.tick = 300 * time.Millisecond
+	write(t, f.path("bin/cp"), strings.Replace(f.read(t, "bin/cp"), "exec",
+		`touch -r "$FAKE/state" "$FAKE/stopped"; touch "$FAKE/copying"`+"\nexec", 1), 0o755)
+	if err := f.switchTo(context.Background(), f.path("new"), true); err != nil {
+		t.Fatal(err)
+	}
+	stopped, err := os.Stat(f.path("stopped"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	copying, err := os.Stat(f.path("copying"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if waited := copying.ModTime().Sub(stopped.ModTime()); waited < f.tick {
+		t.Errorf("the copy began %v after the stop", waited)
+	}
+}
+
+// addOff configures a second server, whose unit is off.
+func (f *fixture) addOff(t *testing.T) Instance {
+	t.Helper()
+	off := Instance{Unit: "off.service", BaseDir: f.path("other"), URL: "http://127.0.0.1:1"}
+	f.config.Instances = append(f.config.Instances, off)
+	if err := os.MkdirAll(off.userdata(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.sql(t, filepath.Join(off.userdata(), database), schema)
+	return off
+}
+
+// nothingLeft expects no backup and no note.
+func (f *fixture) nothingLeft(t *testing.T) {
+	t.Helper()
+	if saved, _ := filepath.Glob(f.path("backups/t3-update-*")); len(saved) != 0 {
+		t.Errorf("backups left: %v", saved)
+	}
+	if note, err := f.readUnfinished(); note != "" || err != nil {
+		t.Errorf("a note is left: %v %v", note, err)
+	}
+}
+
+// A server that is not off, or not any more, can write to its database during
+// the copy.
+func TestServerThatIsNotOffIsNotCopied(t *testing.T) {
+	t.Run("still stopping", func(t *testing.T) {
+		f := newFixture(t)
+		f.addOff(t)
+		write(t, f.path("off"), "deactivating\n", 0o644)
+		var busy busyError
+		if err := f.switchTo(context.Background(), f.path("new"), true); !errors.As(err, &busy) {
+			t.Fatalf("error: %v", err)
+		}
+		f.expect(t, "old", "active", false)
+		if f.calls(t, "stop") != 0 {
+			t.Error("the other server was stopped")
+		}
+		f.nothingLeft(t)
+	})
+	for name, state := range map[string]string{
+		"started during the copy": "active",
+		"ended during the copy":   "inactive",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.addOff(t)
+			copy, err := os.ReadFile(f.path("bin/cp"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, f.path("bin/cp"), strings.Replace(string(copy), "exec",
+				"echo "+state+" > \"$FAKE/off\"\ntouch \"$FAKE/other/userdata/statev2.sqlite\"\nexec", 1), 0o755)
+			var busy busyError
+			if err := f.switchTo(context.Background(), f.path("new"), true); err == nil || errors.As(err, &busy) {
+				t.Fatalf("error: %v", err)
+			}
+			f.expect(t, "old", "active", false)
+			f.nothingLeft(t)
+		})
+	}
+}
+
+// Older backups only go once a newer one is checked, so no failed update can
+// take the last good one away.
+func TestFailedUpdatesKeepOlderBackups(t *testing.T) {
+	for name, prepare := range map[string]func(*fixture){
+		"no copy":        func(f *fixture) { write(t, f.path("bin/cp"), "#!/bin/sh\nexit 1\n", 0o755) },
+		"no profile":     func(f *fixture) { write(t, f.path("bin/nix-env"), "#!/bin/sh\nexit 1\n", 0o755) },
+		"damaged":        func(f *fixture) { f.damage(t) },
+		"works":          func(*fixture) {},
+		"does not start": func(f *fixture) { write(t, f.path("refuse"), "", 0o644) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			older := []string{f.path("backups/t3-update-20260101T000000"), f.path("backups/t3-update-20260102T000000"), f.path("backups/t3-update-20260103T000000")}
+			for _, directory := range older {
+				if err := os.MkdirAll(directory, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			prepare(f)
+			err := f.switchTo(context.Background(), f.path("new"), true)
+			if (err == nil) != (name == "works") {
+				t.Fatalf("error: %v", err)
+			}
+			for index, directory := range older {
+				_, err := os.Stat(directory)
+				if kept := err == nil; kept != (name != "works" || index == 2) {
+					t.Errorf("%s kept: %v", directory, kept)
+				}
+			}
+		})
+	}
+}
+
+// An update that changed nothing leaves no copy behind to fill the disk.
+func TestUnusedBackupIsRemoved(t *testing.T) {
+	f := newFixture(t)
+	write(t, f.path("state"), "inactive\n", 0o644)
+	if err := os.MkdirAll(f.path("backups/failed.new"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.command(t, "failed.new", "switch", f.path("new"))
+	f.expect(t, "old", "inactive", false)
+	f.nothingLeft(t)
+}
+
+// Without an earlier profile there is nothing to set again, but the command
+// can still have installed the new one before it failed.
+func TestBackupStaysWithAChangedProfile(t *testing.T) {
+	f := newFixture(t)
+	write(t, f.path("state"), "inactive\n", 0o644)
+	if err := os.Remove(f.path("profile")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, f.path("bin/nix-env"), fakeNixEnv+"exit 1\n", 0o755)
+	f.command(t, "the profile now holds", "switch", f.path("new"))
+	f.savedOnce(t, unitName)
+	if note, _ := f.readUnfinished(); note == "" {
+		t.Error("no note is left")
+	}
+}
+
+func (f *fixture) savedOnce(t *testing.T, unit string) {
+	t.Helper()
+	saved, _ := filepath.Glob(f.path("backups/t3-update-*/" + unit + "/" + database))
+	if len(saved) != 1 {
+		t.Fatalf("backups of %s: %v", unit, saved)
+	}
+	if runs := f.sql(t, saved[0], "SELECT count(*) FROM orchestration_v2_projection_runs"); runs != "2" {
+		t.Errorf("the backup of %s holds %s runs", unit, runs)
+	}
+}
+
+func (f *fixture) damage(t *testing.T) {
+	t.Helper()
+	f.sql(t, f.database(), `CREATE TABLE extra (x); CREATE INDEX i ON extra (x); INSERT INTO extra VALUES (1), (2);`)
+	// Point the index at another table's page.
+	command := exec.Command("sqlite3", "-cmd", ".dbconfig defensive off", f.database(),
+		`PRAGMA writable_schema = ON; UPDATE sqlite_master SET rootpage = 2 WHERE name = 'i';`)
+	if text, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("%s: %s", err, text)
+	}
 }
 
 func TestDamagedDatabaseIsReported(t *testing.T) {
 	f := newFixture(t)
-	f.sql(t, f.database(), `CREATE TABLE extra (x); CREATE INDEX i ON extra (x); INSERT INTO extra VALUES (1), (2);`)
-	// Point the index at another table's page.
-	damage := exec.Command("sqlite3", "-cmd", ".dbconfig defensive off", f.database(),
-		`PRAGMA writable_schema = ON; UPDATE sqlite_master SET rootpage = 2 WHERE name = 'i';`)
-	if text, err := damage.CombinedOutput(); err != nil {
-		t.Fatalf("%s: %s", err, text)
-	}
+	f.damage(t)
 	err := f.switchTo(context.Background(), f.path("new"), true)
 	if err == nil || !strings.Contains(err.Error(), "database of "+unitName) {
 		t.Fatalf("error: %v", err)
@@ -745,6 +1052,13 @@ func TestDamagedDatabaseIsReported(t *testing.T) {
 	if target, _ := os.Readlink(f.path("profile")); target != f.path("new") {
 		t.Error("a damaged database must not undo the update")
 	}
+	// The older backup is safe until a person has looked.
+	note, _ := f.readUnfinished()
+	if !strings.Contains(note, "backup: ") || !strings.Contains(note, "is damaged") {
+		t.Errorf("note: %q", note)
+	}
+	f.useNew(t)
+	f.command(t, "did not finish", "run")
 }
 
 // A copy that is not complete never passes for a backup and takes nothing from
@@ -754,12 +1068,12 @@ func TestIncompleteBackup(t *testing.T) {
 	ctx := context.Background()
 	taken := f.path("backups/t3-update-20260101T000000")
 	write(t, taken+"/kept", "", 0o644)
-	if err := f.backup(ctx, taken, f.config.Instances); err == nil {
-		t.Error("no error for a name that is taken")
+	if err := f.backup(ctx, taken, f.config.Instances); err == nil || !strings.Contains(err.Error(), "rename") {
+		t.Errorf("name that is taken: %v", err)
 	}
 	// Cut off while copying, before anything could clean up.
 	write(t, f.path("backups/t3-update-20260102T000000.partial/"+unitName+"/"+database), "half", 0o644)
-	if err := f.prune(context.Background()); err != nil {
+	if err := f.prune(context.Background(), "none"); err != nil {
 		t.Fatal(err)
 	}
 	left, _ := filepath.Glob(f.path("backups/t3-update-*"))
@@ -863,6 +1177,25 @@ case "`+step+` $0 $*" in "cp "*/bin/cp*|"stop "*" stop "*|"nix-env "*/bin/nix-en
 	}
 }
 
+// A copy that cannot be read is not a checked one.
+func TestUnreadableCopyIsNotChecked(t *testing.T) {
+	f := newFixture(t)
+	if err := os.MkdirAll(f.path("saved/"+unitName), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := verify(context.Background(), f.path("saved"), f.config.Instances); err != nil {
+		t.Errorf("server without a database: %v", err)
+	}
+	// A file in place of the directory gives another error than "not there".
+	if err := os.Remove(f.path("saved/" + unitName)); err != nil {
+		t.Fatal(err)
+	}
+	write(t, f.path("saved/"+unitName), "", 0o644)
+	if err := verify(context.Background(), f.path("saved"), f.config.Instances); err == nil {
+		t.Error("no error")
+	}
+}
+
 func TestPruneKeepsTheNewestBackups(t *testing.T) {
 	f := newFixture(t)
 	for _, name := range []string{"t3-update-20260101T000000", "t3-update-20260102T000000", "t3-update-20260103T000000", "20250101T000000"} {
@@ -870,11 +1203,12 @@ func TestPruneKeepsTheNewestBackups(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := f.prune(context.Background()); err != nil {
+	// The clock went back since the others were made.
+	if err := f.prune(context.Background(), f.path("backups/t3-update-20260101T000000")); err != nil {
 		t.Fatal(err)
 	}
 	left, _ := filepath.Glob(f.path("backups/*"))
-	if len(left) != 2 || filepath.Base(left[1]) != "t3-update-20260103T000000" {
+	if len(left) != 3 || filepath.Base(left[1]) != "t3-update-20260101T000000" || filepath.Base(left[2]) != "t3-update-20260103T000000" {
 		t.Errorf("left: %v", left)
 	}
 }

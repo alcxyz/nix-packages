@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -70,7 +71,7 @@ func (h *host) switchTo(ctx context.Context, bundle string, retry bool) error {
 		found = append(found, ran[index])
 		directory, err := h.runningBaseDir(ctx, instance)
 		switch {
-		case err != nil:
+		case err != nil || directory == "":
 			ran[index] += " in an unknown directory"
 		case directory != instance.BaseDir:
 			ran[index] += " in " + directory
@@ -98,63 +99,112 @@ func (h *host) switchTo(ctx context.Context, bundle string, retry bool) error {
 	}
 	change := fmt.Sprintf("T3 %s -> %s", previousVersion, version)
 
-	if len(running) == 0 {
-		if err := h.setProfile(ctx, bundle); err != nil {
-			return err
-		}
-		fmt.Printf("%s; no server is running.\n", change)
-		return nil
-	}
 	if err := h.checkOutside(running); err != nil {
 		return err
 	}
 	if err := h.checkIdle(ctx, running); err != nil {
 		return err
 	}
-	if err := h.prune(ctx); err != nil {
+	// A server that is off changes its database at its next start, so that
+	// one is copied too.
+	all := h.config.Instances
+	var off []Instance
+	for _, instance := range all {
+		if !slices.Contains(running, instance) {
+			off = append(off, instance)
+		}
+	}
+	if err := h.checkSpace(all); err != nil {
 		return err
 	}
-	if err := h.checkSpace(running); err != nil {
+	if err := os.MkdirAll(filepath.Dir(h.config.Profile), 0o755); err != nil {
 		return err
 	}
 
 	// From here on an interruption no longer counts: stopping halfway would
 	// leave the servers off.
 	ctx = context.WithoutCancel(ctx)
-	fmt.Printf("%s: stopping %s\n", change, strings.Join(units(running), " "))
 	saved := h.newBackup()
-	if err := h.setUnfinished(ctx, describe(change, previous, bundle, saved, running, ran)); err != nil {
+	details := describe(change, previous, bundle, saved, running, ran)
+	for _, instance := range off {
+		details += "\nserver: " + instance.Unit + " in " + instance.userdata() + " was off"
+	}
+	if err := h.setUnfinished(ctx, details); err != nil {
 		return err
 	}
+	// The steps since the last look can take long on a busy disk.
+	_, err = h.stamps(ctx, off)
+	if err == nil && !bypassed() {
+		err = h.look(ctx, running)
+	}
+	if err != nil {
+		if left := h.setFinished(ctx); left != nil {
+			// Not a busyError: the note may still be there.
+			return fmt.Errorf("%v, and %w", err, left)
+		}
+		return err
+	}
+	fmt.Printf("%s: stopping %s\n", change, strings.Join(units(running), " "))
 	if err := h.stop(ctx, running); err != nil {
 		return errors.Join(err, h.resume(ctx, running, known))
 	}
-	if err := h.backup(ctx, saved, running); err != nil {
+	copied, err := h.stamps(ctx, all)
+	if err != nil {
+		return errors.Join(notBusy(err), h.resume(ctx, running, known))
+	}
+	// File times can be as coarse as a second. After this, a write either came
+	// before the copy or shows in the second reading.
+	time.Sleep(h.tick)
+	if err := h.backup(ctx, saved, all); err != nil {
 		return errors.Join(fmt.Errorf("backup: %w", err), h.resume(ctx, running, known))
 	}
 	// It counts as failed until it works, so that an update that is cut off
 	// here is not repeated either.
+	undo := func(err error) error {
+		return errors.Join(err, h.removeBackup(ctx, saved), h.setFailed(ctx, bundle, failedBefore), h.resume(ctx, running, known))
+	}
 	if err := h.setFailed(ctx, bundle, true); err != nil {
-		return errors.Join(err, h.resume(ctx, running, known))
+		return undo(err)
+	}
+	// The copy is only worth something if the databases are still what they
+	// were when it began.
+	now, err := h.stamps(ctx, all)
+	if err != nil {
+		return undo(notBusy(err))
+	}
+	if !slices.Equal(copied, now) {
+		return undo(errors.New("a database changed during the backup"))
 	}
 	if err := h.setProfile(ctx, bundle); err != nil {
-		if back := h.setProfile(ctx, previous); back != nil {
-			return errors.Join(err, back)
+		if previous != "" {
+			if back := h.setProfile(ctx, previous); back != nil {
+				return errors.Join(err, back)
+			}
 		}
-		return errors.Join(err, h.removeBackup(ctx, saved), h.setFailed(ctx, bundle, failedBefore), h.resume(ctx, running, known))
+		// The command can fail after it changed the profile.
+		if now, unread := h.currentBundle(); unread != nil || now != previous {
+			return errors.Join(err, unread, fmt.Errorf("the profile now holds %q", now))
+		}
+		return undo(err)
 	}
 	if err := h.replace(ctx, version, running); err != nil {
 		return fmt.Errorf("%s failed and stays as it is, with the details in %s: %w", change, h.statePath(unfinishedFile), err)
 	}
-	fmt.Printf("%s: running.\n", change)
-	h.record(running, change)
-	if err := errors.Join(h.setFailed(ctx, bundle, false), h.setFinished(ctx)); err != nil {
+	fmt.Printf("%s: running %d of %d servers.\n", change, len(running), len(all))
+	if len(running) > 0 {
+		h.record(running, change)
+	}
+	if err := h.setFailed(ctx, bundle, false); err != nil {
 		return fmt.Errorf("T3 Code %s runs, but %w", version, err)
 	}
-	if err := verify(ctx, saved, running); err != nil {
-		return fmt.Errorf("T3 Code %s runs, but %w; backup in %s", version, err, saved)
+	// Damage keeps the note, so that no later update removes the last good
+	// backup before a person has looked.
+	if err := verify(ctx, saved, all); err != nil {
+		err = fmt.Errorf("T3 Code %s runs, but %w; backup in %s", version, err, saved)
+		return errors.Join(err, h.setUnfinished(ctx, details+"\n"+err.Error()))
 	}
-	return nil
+	// Only a checked backup makes an older one unneeded.
+	return errors.Join(h.prune(ctx, saved), h.setFinished(ctx))
 }
 
 // versions returns what each server runs, and "" for one without a process. One that does not answer is an error: without its version nothing
@@ -217,15 +267,46 @@ func describe(change, previous, bundle, saved string, instances []Instance, ran 
 func (h *host) resume(ctx context.Context, stopped, known []Instance) error {
 	ctx, cancel := context.WithTimeout(ctx, h.startLimit)
 	defer cancel()
-	if len(known) > 0 {
-		if err := h.start(ctx, known); err != nil {
-			return err
-		}
+	if err := h.start(ctx, known); err != nil {
+		return err
 	}
 	if len(known) < len(stopped) {
 		return fmt.Errorf("not every server was started again, because the profile's version may be new to its database: only %q", units(known))
 	}
 	return h.setFinished(ctx)
+}
+
+// notBusy keeps the text of an error that no longer means "try again later",
+// because the servers were stopped already.
+func notBusy(err error) error { return errors.New(err.Error()) }
+
+// stamps returns what the kernel knows of each database file. It returns a
+// busyError unless the servers are all off; one that is still stopping is not.
+// Two equal answers mean that nothing was written in between, whoever ran,
+// except within the tick after the first one: every write sets a file's times.
+func (h *host) stamps(ctx context.Context, instances []Instance) ([]string, error) {
+	var stamps []string
+	for _, instance := range instances {
+		state, err := h.property(ctx, instance.Unit, "ActiveState")
+		if err != nil {
+			return nil, err
+		}
+		if state != "inactive" && state != "failed" {
+			return nil, busyError{fmt.Sprintf("%s is %s although it was off", instance.Unit, state)}
+		}
+		files, err := databaseFiles(instance.userdata())
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range files {
+			var stat syscall.Stat_t
+			if err := syscall.Stat(file, &stat); err != nil {
+				return nil, fmt.Errorf("%s: %w", file, err)
+			}
+			stamps = append(stamps, fmt.Sprint(file, stat.Ino, stat.Size, stat.Mtim, stat.Ctim))
+		}
+	}
+	return stamps, nil
 }
 
 // checkOutside refuses to run inside one of the servers' units, where stopping
@@ -247,6 +328,9 @@ func (h *host) checkOutside(instances []Instance) error {
 
 // replace starts the servers and waits for the version, both within the limit.
 func (h *host) replace(ctx context.Context, version string, instances []Instance) error {
+	if len(instances) == 0 {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, h.startLimit)
 	defer cancel()
 	if err := h.start(ctx, instances); err != nil {

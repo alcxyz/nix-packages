@@ -15,7 +15,8 @@ const (
 	// lockFile keeps two switches apart.
 	lockFile = "lock"
 	// unfinishedFile exists from the moment the servers stop until they run
-	// again, on either version. It tells a person what the update was doing.
+	// again, on either version, and their backup is checked. It tells a
+	// person what the update was doing.
 	unfinishedFile = "unfinished"
 	// failedFile lists the bundles that did not work.
 	failedFile = "failed"

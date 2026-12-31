@@ -13,21 +13,23 @@ nixpkgs. If a running server is not on it yet:
 1. It waits for a moment without live work. A running turn, a queued message
    or a background task ends the attempt with exit status 75, and the timer
    tries again later. State it cannot read counts as live work.
-2. It stops the servers together and copies their databases, sharing blocks
-   where the file system can. New versions change the database in ways an older
-   one cannot read, so this copy is the only way back.
+2. It looks once more, stops the servers together and copies the databases of
+   all configured servers, sharing blocks where the file system can. One that is
+   off is copied too, because its next start uses the new version, and one that
+   is still stopping ends the attempt. New versions change the database in ways an
+   older one cannot read, so this copy is the only way back.
 3. It switches the Nix profile, starts the servers and waits until each answers
    with the new version, which includes its database changes.
 4. If one does not answer in time or keeps crashing, it stops there with exit
    status 1 and leaves the new version in place.
-5. It checks the databases it just copied, and keeps one older backup besides.
-   T3 Code keeps running on a damaged database, so damage is reported with exit
-   status 1 while the new version stays.
+5. It checks the databases it just copied, and only then removes older backups,
+   except the one before this. T3 Code keeps running on a damaged database, so
+   damage ends the run with exit status 1 while the new version stays. Later runs
+   then wait for a person, like after a failed update, and the older backups stay.
 
 A run also fails, without stopping anything, if a server does not answer, if one
 is down and there is no other version to try, if one runs a newer version than the
-profile, or if servers run and there is no profile yet. With all servers off, a
-missing profile is simply created.
+profile, or if servers run and there is no profile yet.
 
 Servers that are off stay off. Going back to an older version needs
 `T3CODE_ALLOW_DOWNGRADE=1`, and `T3CODE_ALLOW_ACTIVE_RESTART=1` skips the check
@@ -42,8 +44,8 @@ at the new one, gets no answer and fails without touching anything.
 
 It never goes back by itself and never writes to a server's database, because
 that would lose what the servers did on the new version, down to a webhook they
-took. After a failed update, or one that was cut off, for example by a power
-loss, every later run fails without touching anything until a person has decided
+took. After a failed update, one that found a damaged database, or one that was
+cut off, for example by a power loss, every later run fails without touching anything until a person has decided
 and deleted `unfinished` in `backupDir`. That file names the old and the new
 bundle, the backup and each server's directory. A backup only has that name once
 it is complete, and until then neither the profile nor a

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 )
 
@@ -50,6 +51,9 @@ func run(ctx context.Context, h *host, args []string) error {
 // idle looks once at all running servers or the one named, for callers that
 // cannot wait for the settle time, such as a reboot guard.
 func (h *host) idle(ctx context.Context, names []string) error {
+	if len(names) > 0 && !slices.Contains(units(h.config.Instances), names[0]) {
+		return busyError{names[0] + " is not one of the configured servers"}
+	}
 	if bypassed() {
 		return nil
 	}
@@ -59,13 +63,6 @@ func (h *host) idle(ctx context.Context, names []string) error {
 	}
 	if len(names) == 0 {
 		return h.look(ctx, running)
-	}
-	known := false
-	for _, instance := range h.config.Instances {
-		known = known || instance.Unit == names[0]
-	}
-	if !known {
-		return busyError{names[0] + " is not one of the configured servers"}
 	}
 	for _, instance := range running {
 		if instance.Unit == names[0] {

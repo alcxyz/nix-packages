@@ -26,6 +26,8 @@ type host struct {
 	settle     time.Duration
 	startLimit time.Duration
 	poll       time.Duration
+	// tick is longer than the coarsest step between two file times.
+	tick time.Duration
 }
 
 func newHost(config Config) *host {
@@ -37,6 +39,7 @@ func newHost(config Config) *host {
 		settle:     time.Duration(config.SettleSeconds) * time.Second,
 		startLimit: time.Duration(config.StartMinutes) * time.Minute,
 		poll:       2 * time.Second,
+		tick:       2 * time.Second,
 	}
 }
 
@@ -96,11 +99,17 @@ func units(instances []Instance) []string {
 }
 
 func (h *host) stop(ctx context.Context, instances []Instance) error {
+	if len(instances) == 0 {
+		return nil
+	}
 	_, err := h.systemctl(ctx, append([]string{"stop"}, units(instances)...)...)
 	return err
 }
 
 func (h *host) start(ctx context.Context, instances []Instance) error {
+	if len(instances) == 0 {
+		return nil
+	}
 	// systemd refuses to start a unit that crashed too often just before. An
 	// error here does not matter: the start tells whether it worked.
 	_, _ = h.systemctl(ctx, append([]string{"reset-failed"}, units(instances)...)...)
