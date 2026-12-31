@@ -219,14 +219,6 @@ jobs:
             # Rootless Podman cannot mount a sandbox /proc; skip the failing attempt.
             sandbox = false
 
-      - name: Fetch the T3 Code source that evaluation imports
-        # T3 Code's preview browser pin is read from its source during
-        # evaluation (import from derivation). Fetch that fixed-output source
-        # through the fetch-only helper so the evaluation below builds nothing.
-        run: |
-          source scripts/update-packages/fod-hash.sh
-          realise_fetch_only .#t3code.resourceMonitor.src
-
       - name: Evaluate all exported package platforms
         env:
           # No local builds: an evaluation that would build through import

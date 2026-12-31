@@ -1,0 +1,128 @@
+# The T3 Code desktop app from upstream's Debian package, with the libraries
+# its bundled Electron loads taken from the store.
+{
+  alsa-lib,
+  at-spi2-atk,
+  autoPatchelfHook,
+  cairo,
+  cups,
+  dbus,
+  dpkg,
+  expat,
+  gdk-pixbuf,
+  glib,
+  gtk3,
+  lib,
+  libdrm,
+  libgbm,
+  libGL,
+  libnotify,
+  libpulseaudio,
+  libsecret,
+  libx11,
+  libxcb,
+  libxcomposite,
+  libxdamage,
+  libxext,
+  libxfixes,
+  libxkbcommon,
+  libxkbfile,
+  libxrandr,
+  libxshmfence,
+  meta,
+  nspr,
+  nss,
+  pango,
+  pciutils,
+  pipewire,
+  src,
+  stdenv,
+  systemd,
+  version,
+  vulkan-loader,
+  wayland,
+  wrapGAppsHook3,
+}:
+
+stdenv.mkDerivation {
+  pname = "t3code-desktop";
+  inherit version src;
+
+  nativeBuildInputs = [
+    autoPatchelfHook
+    dpkg
+    wrapGAppsHook3
+  ];
+  buildInputs = [
+    alsa-lib
+    at-spi2-atk
+    cairo
+    cups
+    dbus
+    expat
+    gdk-pixbuf
+    glib
+    gtk3
+    libdrm
+    libgbm
+    libsecret
+    libx11
+    libxcb
+    libxcomposite
+    libxdamage
+    libxext
+    libxfixes
+    libxkbcommon
+    libxkbfile
+    libxrandr
+    libxshmfence
+    nspr
+    nss
+    pango
+    stdenv.cc.cc.lib
+    systemd
+    wayland
+  ];
+  # Loaded by name while running, so no binary lists them.
+  runtimeDependencies = map lib.getLib [
+    libGL
+    libnotify
+    libpulseaudio
+    pciutils
+    pipewire
+    systemd
+    vulkan-loader
+  ];
+  autoPatchelfIgnoreMissingDeps = [ "libc.musl-x86_64.so.1" ];
+
+  dontConfigure = true;
+  dontBuild = true;
+  dontStrip = true;
+  dontWrapGApps = true;
+
+  installPhase = ''
+    runHook preInstall
+    mkdir -p "$out/libexec/t3code" "$out/share"
+    cp -r opt/*/ "$out/libexec/t3code/desktop"
+    # Without its setuid bit this helper only stops Electron from starting;
+    # the sandbox uses user namespaces instead.
+    rm "$out/libexec/t3code/desktop/chrome-sandbox"
+    rm "$out/libexec/t3code/desktop/libvulkan.so.1"
+    ln -s ${lib.getLib vulkan-loader}/lib/libvulkan.so.1 "$out/libexec/t3code/desktop/"
+    cp -r usr/share/icons usr/share/applications "$out/share/"
+    substituteInPlace "$out/share/applications/t3code.desktop" \
+      --replace-fail '"/opt/T3 Code (Nightly)/t3code"' t3code-desktop
+    runHook postInstall
+  '';
+
+  # Electron's native Wayland startup is not reliable yet (ADR-0005).
+  preFixup = ''
+    makeWrapper "$out/libexec/t3code/desktop/t3code" "$out/bin/t3code-desktop" \
+      "''${gappsWrapperArgs[@]}" \
+      --add-flags --ozone-platform=x11
+  '';
+
+  meta = meta // {
+    mainProgram = "t3code-desktop";
+  };
+}

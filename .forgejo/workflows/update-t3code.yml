@@ -11,7 +11,7 @@ on:
 jobs:
   update:
     name: Check published T3 nightly releases
-    runs-on: forgejo-podman-large
+    runs-on: forgejo-podman
     container:
       image: docker.io/library/node:20-bookworm
     concurrency:
@@ -49,38 +49,11 @@ jobs:
           git fetch origin "${BASE_BRANCH}"
           git switch -C "${BASE_BRANCH}" "origin/${BASE_BRANCH}"
 
-      - name: Probe T3 releases before Nix setup
-        id: probe
-        env:
-          FORGEJO_TOKEN: ${{ secrets.PACKAGE_UPDATE_TOKEN }}
-          GITHUB_TOKEN: ${{ secrets.UPSTREAM_GITHUB_TOKEN }}
-        run: python3 scripts/update-packages/probe-t3code-updates.py
-
-      - name: Install runner prerequisites
-        if: steps.probe.outputs.should_run == 'true'
-        run: |
-          apt-get update
-          apt-get install -y sudo xxd jq
-
-      - uses: https://github.com/cachix/install-nix-action@v30
-        if: steps.probe.outputs.should_run == 'true'
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-            # Rootless Podman cannot mount a sandbox /proc; skip the failing attempt.
-            sandbox = false
-
-      - name: Check and update t3code
-        if: steps.probe.outputs.should_run == 'true'
+      - name: Update the pin
         id: update
         env:
           GITHUB_TOKEN: ${{ secrets.UPSTREAM_GITHUB_TOKEN }}
-          NIX_CI_EPHEMERAL_CONTAINER: "1"
-          T3CODE_CI_CLEAN_HOME: "true"
-        run: |
-          source scripts/ci/ephemeral-nix-home.sh
-          clean_ephemeral_nix_home
-          bash scripts/update-packages/update-t3code.sh
+        run: python3 scripts/update-packages/update-t3code.py
 
       - name: Open or refresh Forgejo PR
         if: steps.update.outputs.updated == 'true'
@@ -93,10 +66,11 @@ jobs:
           COMMIT_MESSAGE: |
             chore(t3code): refresh published source pin
 
-            Refresh the upstream nightly; CI computed its fetch hashes and evaluated it.
+            Refresh the upstream nightly with the hashes upstream published for it.
           PR_TITLE: "chore(t3code): refresh published source pin"
           BODY_NAME: T3 Code
           VERSION: ${{ steps.update.outputs.version }}
           UPSTREAM_URL: "https://github.com/pingdotgg/t3code/releases/tag/v${{ steps.update.outputs.version }}"
-          EXISTING_UPDATE_PR: ${{ steps.probe.outputs.existing_update_pr }}
+          # Leave an open update for the same release, and its review, alone.
+          EXISTING_UPDATE_PR: "true"
         run: scripts/forgejo/upsert-update-pr.sh

@@ -42,7 +42,7 @@ progress. Failed or stale-base publication is retried from a fresh integration
 branch on the next scan.
 
 Keep other package scans daily. T3 has a separate six-hourly source scan under
-ADR-0005, with a lightweight probe before Nix setup. Provider releases do not
+ADR-0005, which needs no Nix. Provider releases do not
 require discovering a new T3 source revision, although the local package
 promoter still builds and verifies the pinned T3 wrappers with them.
 

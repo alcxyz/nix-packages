@@ -220,12 +220,6 @@ while IFS= read -r attr; do
     echo "Evaluating ${package}.drvPath"
     nix eval "${package}.drvPath" >/dev/null
     if [[ "$system" == x86_64-linux ]]; then
-      if [[ "$attr" == t3code ]]; then
-        # These dependency builds may create Nix's dummy home on unsandboxed
-        # runners. Finish them separately so nix_build cleans between phases.
-        nix_build "${package}.pnpmDeps" --no-link
-        nix_build "${package}.resourceMonitor" --no-link
-      fi
       nix_build "$package"
     else
       echo "${system}: derivation evaluated only; no native build on this runner."

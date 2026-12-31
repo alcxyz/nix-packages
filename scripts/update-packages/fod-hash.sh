@@ -11,8 +11,7 @@
 # build plan exists, so a plan check alone cannot see them. Every Nix call here
 # therefore evaluates with import from derivation disabled: an installable that
 # needs it fails instead of building during evaluation. None of the fetch
-# targets needs it; T3 Code itself does, and CI evaluates it separately with
-# local builds disabled (ADR-0003).
+# targets needs it (ADR-0003).
 fod_no_ifd=(--option allow-import-from-derivation false)
 
 # require_fetch_only INSTALLABLE: fail unless every derivation Nix would build

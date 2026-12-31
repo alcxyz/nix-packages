@@ -170,7 +170,7 @@ assert_called 'nix build -L .#t3code --no-link --print-out-paths'
 
 # A Nix failure is returned unchanged.
 new_case 'pkgs/t3code/default.nix'
-export MOCK_FAIL_NIX='build -L .#t3code.resourceMonitor --no-link'
+export MOCK_FAIL_NIX='build -L .#claude-code --no-link --print-out-paths'
 run_case 47
 grep -Fq 'mocked provider build failure' "$test_root/output"
 assert_not_called 'nix build -L .#t3code --no-link --print-out-paths'

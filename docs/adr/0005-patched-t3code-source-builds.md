@@ -1,4 +1,4 @@
-# ADR-0005: T3 Code Source Builds
+# ADR-0005: T3 Code Packaging
 
 **Status:** Accepted
 **Date:** 2026-07-11
@@ -11,72 +11,46 @@
 **Amended:** 2026-10-01
 **Amended:** 2026-10-08
 **Amended:** 2026-11-03 (the updater evaluates instead of building, per ADR-0003)
+**Amended:** 2026-12-31 (upstream's own Linux builds replace the source build)
 **History:** [replaced text](archive/0005-patched-t3code-source-builds-history.md)
 **Applies to:** `pkgs/t3code/`, `pkgs/codex-cli/`, package update automation
 
 ## Context
 
-T3 Code was originally built from source so that changes maintained in a fork
-could be packaged alongside upstream. Packaging an upstream AppImage on Linux
-and DMG on Darwin can produce matching display versions while silently
-omitting such changes. The desktop and its bundled server also require exact
-protocol compatibility, so mixing a patched server with an upstream desktop is
-unsafe.
+T3 Code was first built from source so that changes kept in a fork could be
+packaged alongside upstream. The fork was retired in October 2026 and no
+patches remain, but the source build stayed. It had to follow every change of
+upstream's build: the package manager release, lockfile format, bundler
+configuration, native helpers and public client values. From 18 November to 31
+December 2026 every update failed on such changes, while upstream published
+nightlies with ready-made Linux files throughout.
 
-The fork is no longer used. Its sync workflow is disabled and its promotion
-branches are frozen. Because the updater pinned upstream and fork channels
-together, the stalled fork and a quota patch that no longer applied blocked
-upstream updates.
-
-Building the Electron monorepo from source exposed several cross-platform
-constraints:
-
-- pnpm's dependency verification may launch a nested networked install, which
-  is incompatible with a deterministic Nix sandbox;
-- the generic Vite task runner may repeat the same dependency check, so the
-  package uses an explicit web, server, and desktop build sequence;
-- release-version stamping must be idempotent and occur after native dependency
-  rebuilds;
-- generated Darwin application bundles have a different signing identity from
-  official signed artifacts, so Electron Safe Storage data encrypted by one
-  identity may not be decryptable by the other;
-- interactive Wayland applications must be launched by the active compositor
-  when a visible window is required; a background service is not a general
-  substitute for compositor-native application launch;
-- the model selected by T3 Code previously required a newer Codex CLI than
-  npm's stable `latest` tag.
+The desktop app and its bundled server need the same protocol version as the
+servers they connect to, so all of them must come from one release.
 
 ## Decision
 
-Expose only upstream `t3code` on `x86_64-linux`, built from source and
-tracking a pinned published upstream nightly. `source.json` records its exact
-release tag commit, source hash, and dependency hashes. The fork packaging
-(`t3code-fork*` packages, `ai-stack-fork-*` bundles, the quota recovery patch
-and fork channel automation) is retired because the fork is no longer used.
-Restoring it means reverting that retirement change and re-enabling the
-fork's sync workflow.
+Package upstream's own Linux release files. `pkgs/t3code/` exposes `t3code` on
+`x86_64-linux`, following published upstream nightlies:
 
-Linux keeps source builds: the recipe wires the packaged Claude Code and Codex
-CLIs into T3's runtime and has been validated against the constraints above.
-Replacing it with official Linux artifacts is a separate decision.
+- the `t3` command and server come from the standalone archive
+  `t3-<version>-linux-x64.tar.gz`, and the desktop app from
+  `T3-Code-<version>-amd64.deb` of the same release;
+- `source.json` holds the version, the hash of both files and the preview
+  browser that release pins. Every value comes from upstream: GitHub's digest
+  of each release file, and T3's source for the browser. The updater needs no
+  Nix and computes no dependency hashes;
+- the package only links the files to libraries from the store, checks that
+  the server starts and reports the pinned version, and adds the wrapper
+  below. It applies no patches. A change upstream does not offer belongs
+  upstream or in host configuration, not in this recipe;
+- the wrapper puts the packaged Claude Code, Codex CLI, `gh` and `git` first on
+  `PATH`, names the packaged `cloudflared`, and turns off telemetry and the
+  app's own updater, which official builds otherwise use.
 
 On macOS, use the upstream developer-signed nightly app through the
-`t3-code@nightly` Homebrew cask, declared by nix-darwin, with existing profile
-wiring retained in Home Manager. Do not export Darwin T3 packages: Mac rebuilds
-no longer consume them, and CI should not evaluate unused Darwin variants.
-The native desktop uses its matching upstream server. This platform exception
-follows nix-config ADR-0073.
-
-The package must:
-
-- pin the selected revision, source hash, Cargo dependency hash, and pnpm
-  dependency hash;
-- build the web client, server, and desktop application explicitly;
-- disable pnpm's `verifyDepsBeforeRun` nested-install behavior in the build;
-- preserve Linux installation logic from the nixpkgs source package;
-- be built and smoke-tested on Linux before deployment;
-- verify the runtime-reported T3 and provider CLI versions, not only Nix
-  derivation names.
+`t3-code@nightly` Homebrew cask, declared by nix-darwin. This platform
+exception follows nix-config ADR-0073. Do not export Darwin T3 packages.
 
 Codex CLI follows npm's stable `latest` dist-tag. Prerelease channels create
 substantial update churn and may move between release lines, so the updater
@@ -84,54 +58,41 @@ must reject a prerelease resolved from the default channel. `CODEX_NPM_TAG` may
 explicitly select `alpha` or another dist-tag for a time-bounded compatibility
 exception after the stable CLI has failed the relevant T3 Code runtime check.
 
-Treat Electron Safe Storage files as application-identity-bound. Before
-switching between official and source-built desktop identities, preserve those
-files. If decryption fails, retain backups and regenerate only the encrypted
-connection metadata; do not replace the separate project database.
+Treat Electron Safe Storage files as application-identity-bound. If a change of
+desktop build cannot decrypt them, retain backups and regenerate only the
+encrypted connection metadata; do not replace the separate project database.
 
-For remote launch into an existing Hyprland session, dispatch the executable
-through that compositor. Background user services remain appropriate for
-headless servers, not interactive desktop windows.
-
-On Linux, launch Electron through XWayland until its native Wayland startup is
-reliable. A process existing without a mapped window or a listening backend is
-not a successful GUI launch and must fail runtime verification.
+Launch the desktop app through XWayland until its native Wayland startup is
+reliable, and from the active compositor rather than a background service. A
+process without a mapped window is not a successful launch.
 
 ## Alternatives Considered
 
-- **Track raw upstream `main`** — Rejected because those commits are not
-  published releases and can change product behavior between scans.
-- **Keep the fork channels pinned but frozen** — Rejected because the fork is
-  unused, its patch no longer applies to newer sources, and coupled channel
-  updates blocked upstream releases.
-- **Allow pnpm or Vite to install dependencies during the build** — Rejected
-  because it bypasses Nix hashes and fails in sandboxed Darwin builds.
-- **Always track prerelease Codex CLI** — Rejected now that stable supports the
-  required T3 models. Prerelease channels remain available as an explicit,
-  time-bounded compatibility exception.
-- **Run the graphical desktop as a user service** — Rejected as the default
-  interactive launch path because it can own the single-instance process
-  without producing a usable compositor window.
+- **Keep building from source:** every upstream build change can stop updates,
+  and compiling takes minutes per release and nixpkgs revision, for a result
+  without any change of ours. Rejected.
+- **Use nixpkgs' `t3code`:** it follows stable releases, weeks behind the
+  nightlies that the Mac and mobile apps run.
+- **Let T3 update itself with `t3 update`:** its service manages one user
+  installation with a program folder in the home directory. It does not cover
+  several servers per host, isolated accounts, or pinned providers, and leaves
+  Nix unaware of what runs.
+- **Track raw upstream `main`:** those commits are not published releases.
+- **Always track prerelease Codex CLI:** rejected now that stable supports the
+  required T3 models.
 
 ## Consequences
 
-- Linux exposes one upstream T3 package and the `ai-stack-upstream` bundle.
-  macOS uses upstream nightly releases. Consumers of the retired fork outputs
-  must switch to `t3code` or `ai-stack-upstream`.
-- Builds are slower than repackaging release binaries, especially on Darwin.
-- The Codex package follows stable releases by default and still needs explicit
-  build and runtime smoke tests.
+- An update is a version and three hashes, and packaging takes seconds after
+  the download, on any host.
+- Upstream must keep publishing both files. A nightly without them, or without
+  digests, is skipped until it is complete.
+- The files are trusted as published by upstream, as on macOS. Hashes prove
+  that every host runs the same files, not how they were built.
 - T3's runtime wrapper must explicitly receive the selected Codex and Claude
   derivations. Installing newer CLIs in the user profile is insufficient
-  because the desktop launcher prepends its build-time runtime package set.
-- Switching desktop distribution identities can require one-time regeneration
-  of encrypted connection metadata, while project data remains independent.
-- The six-hourly updater selects the latest published upstream nightly. A
-  lightweight check compares its identity with `dev` and any open update PR
-  before Nix setup. A changed candidate triggers source and dependency hash
-  collection and evaluation of the embedded provider versions before opening
-  an update PR; the local package promoter builds it before hosts follow it
-  (ADR-0003). A failed check leaves the last package pin in place.
+  because the wrapper puts its own first.
+- The six-hourly updater opens an update PR; the local package promoter builds
+  it before hosts follow it (ADR-0003).
 - Nightly selection applies to T3 Code only. It does not opt Codex into a
-  prerelease channel. Linux retains source builds; macOS app versions follow
-  the cask or upstream updater rather than the Nix lock file.
+  prerelease channel.

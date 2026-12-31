@@ -23,7 +23,7 @@ if [[ "$embedded_codex" != "$codex_version" ]]; then
   exit 1
 fi
 
-for attr in t3code t3code.pnpmDeps t3code.resourceMonitor claude-code codex-cli codex-app-server; do
+for attr in t3code claude-code codex-cli codex-app-server; do
   nix eval --raw ".#${attr}.drvPath" >/dev/null
 done
 

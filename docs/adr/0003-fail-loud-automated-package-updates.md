@@ -47,8 +47,8 @@ Updater scripts must:
 - exit non-zero if a required hash is empty, malformed, or unavailable
 - validate upstream package layout assumptions before patching package files
 - leave the changed derivation evaluable: every update PR's CI evaluates all
-  exports on every platform, and the T3 Code, Stash and AI provider updaters
-  also evaluate their package themselves; they never build a package natively
+  exports on every platform, and the Stash and AI provider updaters also
+  evaluate their package themselves; they never build a package natively
 - realise flake installables only through `scripts/update-packages/fod-hash.sh`,
   which refuses, before building, any installable whose plan needs a
   derivation that is not fixed-output: `collect_fod_hash` collects a
@@ -86,10 +86,9 @@ CI runs cheap checks only, on the shared runners. CI must:
   the merge queue with mocked Nix commands
 - never run `nix build`, `nix-build`, a building `nix flake check` or a NixOS
   VM test, except the fixed-output fetches through `fod-hash.sh` above.
-  Evaluating T3 Code imports its fetched source (import from derivation), so
-  validation fetches that source through `realise_fetch_only` first and then
-  evaluates with local builds disabled (`max-jobs = 0`): an evaluation that
-  would build anything through import from derivation fails instead.
+  Validation evaluates with local builds disabled (`max-jobs = 0`): an
+  evaluation that would build anything through import from derivation fails
+  instead.
   `scripts/ci/check-no-ci-builds.sh` scans the workflows and every non-test
   script under `scripts/`, including helpers reached only through `source`,
   and rejects any mention of a local-only build script by file name, so a

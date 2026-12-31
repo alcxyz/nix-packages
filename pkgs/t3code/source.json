@@ -1,7 +1,9 @@
 {
-  "version": "0.1.11-nightly.20261118.4864",
-  "revision": "3e1b7c4e93d7f3d035d14296ebf45e373914ae8c",
-  "hash": "sha256-4Bvn4rOShrgeImIZl8of3ge2xXcc15uJ3PdTTohIgUk=",
-  "cargoHash": "sha256-5cmG2daM1bVOA23gjjoalbx0fEL1hmqV6WZov0sUZp8=",
-  "pnpmDepsHash": "sha256-bq+hxFjUgRk0NYaMkz7rtpyQtQ3ora5J2efi9fiRk9k="
+  "version": "0.1.19-nightly.20261231.7058",
+  "serverHash": "sha256-HIavCaxE2xF+eZlKK/4k46BtGLxwW4n65dtn1VL7CFA=",
+  "desktopHash": "sha256-Zm3ZKCJLPwC7uwsPmIXg7pRia6duhQrKePKlxicRwuM=",
+  "previewBrowser": {
+    "version": "159.0.8154.112",
+    "hash": "sha256-aY4YLU4RREdqduFFMFenzYtKVTInD/iBOULfYgsCqAI="
+  }
 }

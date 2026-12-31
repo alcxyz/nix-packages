@@ -529,11 +529,7 @@ run_case 0
 python3 - <<'PYTEST'
 from pathlib import Path
 calls = Path("calls").read_text().splitlines()
-expected = [
-    f"build .#packages.x86_64-linux.{flavor}{suffix} -L"
-    for flavor in ("t3code",)
-    for suffix in (".pnpmDeps --no-link", ".resourceMonitor --no-link", "")
-]
+expected = ["build .#packages.x86_64-linux.t3code -L"]
 actual = [call for call in calls if call.startswith("build .#packages.x86_64-linux.t3code")]
 assert actual == expected, actual
 for call in expected:
@@ -542,14 +538,6 @@ for call in expected:
 PYTEST
 assert_not_called '.#packages.aarch64-darwin.t3code'
 assert_not_called 'build .#packages.aarch64-darwin.'
-
-new_case t3-dependency-failure
-change_file pkgs/t3code/default.nix
-printf '{"x86_64-linux":["ai-stack-upstream","t3code"]}\n' >exports
-export MOCK_FAIL_BUILD='.#packages.x86_64-linux.t3code.resourceMonitor'
-run_case 43
-assert_called 'build .#packages.x86_64-linux.t3code.pnpmDeps --no-link -L'
-assert_not_called 'build .#packages.x86_64-linux.t3code -L'
 
 for input in t3code claude-code codex-cli codex-app-server; do
  new_case "aggregate-$input"

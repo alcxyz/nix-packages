@@ -103,8 +103,6 @@ for flavor in "${flavors[@]}"; do
     exit 1
   fi
 
-  nix_build ".#${flavor}.pnpmDeps" --no-link
-  nix_build ".#${flavor}.resourceMonitor" --no-link
   t3_out=$(nix_build ".#${flavor}" --no-link --print-out-paths)
   expected_version=$(nix eval --raw ".#${flavor}.version")
   runtime_version=$("$t3_out/bin/t3" --version)

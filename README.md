@@ -87,9 +87,8 @@ CI; see [ADR-0003](docs/adr/0003-fail-loud-automated-package-updates.md).
 CI on the shared runners runs cheap checks only: Go and script tests, lint,
 hash checks and Nix evaluation of every export on all four systems, without
 building. The only realisations are fixed-output fetches: updaters fetch to
-compute or check hashes, and validation fetches the T3 Code source its
-evaluation imports, then evaluates with local builds disabled. Nothing on CI
-builds a package.
+compute or check hashes. Validation evaluates with local builds disabled.
+Nothing on CI builds a package.
 Native builds run on the development host, where deployments reuse them: the
 nix-config local package promoter builds each new `dev` revision before moving
 `promoted`, so a broken `dev` never reaches hosts, and authors build their

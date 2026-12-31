@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
-"""Offline release and pin checks for T3 Code."""
-import base64
+"""Offline checks for the T3 Code updater."""
 import importlib.util
 import json
 import os
 from pathlib import Path
-import shutil
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,295 +11,141 @@ from unittest import mock
 
 sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location(
-    "source", Path(__file__).parents[1] / "update-packages/t3code-source.py"
+    "updater", Path(__file__).parents[1] / "update-packages/update-t3code.py"
 )
-source = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(source)
-probe_spec = importlib.util.spec_from_file_location(
-    "probe", Path(__file__).parents[1] / "update-packages/probe-t3code-updates.py"
-)
-probe = importlib.util.module_from_spec(probe_spec)
-probe_spec.loader.exec_module(probe)
-HASH = "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
-GOT_HASH = "sha256-AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
+updater = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(updater)
+
+OLD = "0.1.18-nightly.20261230.7001"
+NEW = "0.1.19-nightly.20261231.7058"
+DIGEST = "ab" * 32
+HASH = updater.sri(DIGEST, "test")
+BROWSER = '''import * as X from "x";
+export const VERSION = "159.0.8154.112";
+const ARCHIVES = {
+  linux64: {
+    bytes: 131_970_436,
+    sha256: "%s",
+  },
+  "linux-arm64": {
+    bytes: 1,
+    sha256: "%s",
+  },
+};
+''' % (DIGEST, "cd" * 32)
 
 
-def pin():
-    return {
-        "version": "0.0.44-nightly.20260929.2456", "revision": "a" * 40,
-        "hash": HASH, "cargoHash": HASH, "pnpmDepsHash": HASH,
-    }
+def release(version, published="2026-12-31T03:00:00Z", **changes):
+    assets = [{"name": name, "digest": "sha256:" + DIGEST} for name in updater.files(version).values()]
+    return {"tag_name": "v" + version, "published_at": published, "draft": False, "assets": assets} | changes
 
 
-def target(value):
-    return {"version": value["version"], "revision": value["revision"]}
+def pin(version=OLD):
+    return {"version": version, "serverHash": HASH, "desktopHash": HASH,
+            "previewBrowser": {"version": "159.0.8154.112", "hash": HASH}}
 
 
-def newer_target():
-    return {"version": "0.0.45-nightly.20260930.1", "revision": "f" * 40}
-
-
-def encoded(data):
-    return {"encoding": "base64", "content": base64.b64encode(json.dumps(data).encode()).decode()}
-
-
-class T3SourceTests(unittest.TestCase):
-    def test_published_nightly_selection_uses_publish_time(self):
-        older = {"tag_name": "v0.0.44-nightly.20260929.2455", "published_at": "2026-09-29T01:00:00Z", "draft": False}
-        newer = {"tag_name": "v0.0.44-nightly.20260929.2456", "published_at": "2026-09-29T02:00:00Z", "draft": False}
-        stable = {"tag_name": "v0.0.44", "published_at": "2026-09-30T01:00:00Z", "draft": False}
-        draft = newer | {"draft": True, "tag_name": "v9.0.0-nightly.20260930.1"}
-        self.assertEqual(source.select_nightly([stable, newer, draft, older]), newer["tag_name"][1:])
+class SelectionTests(unittest.TestCase):
+    def test_newest_published_nightly_wins(self):
+        older = release(OLD, "2026-12-30T03:00:00Z")
+        newer = release(NEW)
+        stable = release("0.1.19", "2026-12-31T09:00:00Z")
+        draft = release("9.0.0-nightly.20261231.9999", "2026-12-31T09:00:00Z", draft=True)
+        self.assertEqual(updater.select_nightly([stable, older, draft, newer])["tag_name"], "v" + NEW)
         with self.assertRaises(ValueError):
-            source.select_nightly([stable, draft])
+            updater.select_nightly([stable, draft])
 
-    def test_annotated_and_lightweight_release_tags(self):
-        commit = "a" * 40
-        tag_object = "b" * 40
-        self.assertEqual(source.resolve_tag("0.0.44", lambda _owner, _path: {
-            "object": {"type": "commit", "sha": commit}
-        }), commit)
-        calls = []
-        def request(owner, path):
-            calls.append((owner, path))
-            return {"object": {"type": "tag", "sha": tag_object}} if len(calls) == 1 else {
-                "object": {"type": "commit", "sha": commit}
-            }
-        self.assertEqual(source.resolve_tag("0.0.44", request), commit)
-        self.assertEqual(calls[-1], ("pingdotgg", "git/tags/" + tag_object))
+    def test_release_without_all_files_is_skipped(self):
+        complete = release(OLD, "2026-12-30T03:00:00Z")
+        full = release(NEW)
+        for assets in ([], full["assets"][:1], [asset | {"digest": None} for asset in full["assets"]]):
+            with self.subTest(assets=assets):
+                chosen = updater.select_nightly([full | {"assets": assets}, complete])
+                self.assertEqual(chosen["tag_name"], "v" + OLD)
 
-    def test_discovers_newest_published_nightly_tag_commit(self):
-        version = "0.0.44-nightly.20260929.2456"
-        def request(owner, path):
-            self.assertEqual(owner, "pingdotgg")
-            if path.startswith("releases?"):
-                return [{"tag_name": "v" + version, "published_at": "2026-09-29T02:00:00Z", "draft": False}]
-            if path == "git/ref/tags/v" + version:
-                return {"object": {"type": "commit", "sha": "a" * 40}}
-            raise AssertionError(path)
-        with mock.patch.dict(os.environ):
-            os.environ.pop("T3CODE_VERSION", None)
-            self.assertEqual(source.discover_target(request), {"version": version, "revision": "a" * 40})
+    def test_never_goes_back(self):
+        self.assertTrue(updater.decide(OLD, NEW))
+        self.assertFalse(updater.decide(NEW, NEW))
+        with self.assertRaisesRegex(ValueError, "regression"):
+            updater.decide(NEW, OLD)
 
-    def test_pin_validation_and_atomic_write(self):
-        value = pin()
+
+class PinTests(unittest.TestCase):
+    def test_preview_browser_follows_upstream(self):
+        self.assertEqual(updater.preview_browser(BROWSER), {"version": "159.0.8154.112", "hash": HASH})
+        for changed in (BROWSER.replace("VERSION", "RELEASE"), BROWSER.replace("linux64", "linux"),
+                        BROWSER + BROWSER, ""):
+            with self.subTest(changed=changed[:40]), self.assertRaises(ValueError):
+                updater.preview_browser(changed)
+
+    def test_invalid_pin_leaves_the_file_alone(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "source.json"
-            source.write_pin(path, value)
+            updater.write_pin(path, pin())
             original = path.read_bytes()
-            for changed in (
-                {"hash": "sha256-"},
-                {"revision": "main"},
-                {"version": "latest"},
-                {"forks": {}},
-            ):
+            for changed in ({"version": "latest"}, {"serverHash": "sha256-"}, {"desktopHash": None},
+                            {"previewBrowser": {"version": "159", "hash": HASH}}, {"extra": 1}):
                 with self.subTest(changed=changed), self.assertRaises(ValueError):
-                    source.write_pin(path, value | changed)
+                    updater.write_pin(path, pin() | changed)
                 self.assertEqual(path.read_bytes(), original)
 
-    def test_unchanged_open_pr_skips_rebuild_and_versions_cannot_regress(self):
-        installed = pin()
-        self.assertFalse(source.decide(installed, target(installed)))
-        changed = newer_target()
-        self.assertTrue(source.decide(installed, changed))
-        pending = installed | changed
-        self.assertFalse(source.decide(installed, changed, pending))
-        regressed = target(installed) | {"version": "0.0.43-nightly.20260928.1"}
-        with self.assertRaisesRegex(ValueError, "upstream T3 version regression"):
-            source.decide(installed, regressed)
-        with self.assertRaisesRegex(ValueError, "upstream T3 version regression"):
-            source.decide(installed, target(installed), pending)
-
-    def test_materialize_combines_target_and_hashes(self):
-        hashes = {"hash": GOT_HASH, "cargoHash": HASH, "pnpmDepsHash": HASH}
-        result = source.materialize(newer_target(), hashes)
-        self.assertEqual(result, newer_target() | hashes)
-        with self.assertRaisesRegex(ValueError, "all source and dependency hashes"):
-            source.materialize(newer_target(), {"hash": GOT_HASH})
-
-    def test_probe_exports_update_decision(self):
-        installed = pin()
-        for candidate, expected in ((newer_target(), "true"), (target(installed), "false")):
-            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as directory:
-                pin_path = Path(directory) / "source.json"
-                pin_path.write_text(json.dumps(installed))
-                output = Path(directory) / "output"
-                with mock.patch.object(probe, "PIN_PATH", str(pin_path)), \
-                        mock.patch.object(probe, "open_update_pr", return_value=None), \
-                        mock.patch.object(probe.source, "discover_target", return_value=candidate), \
-                        mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(output)}), \
-                        mock.patch("sys.stdout"):
-                    probe.main()
-                lines = output.read_text().splitlines()
-                self.assertIn(f"should_run={expected}", lines)
-                self.assertIn("existing_update_pr=false", lines)
-
-    def test_probe_reads_immutable_pr_head_and_skips_identical_candidate(self):
-        installed = pin()
-        candidate = target(installed)
-        head = "d" * 40
-        pull = {"state": "open", "base": {"ref": "dev"},
-                "head": {"ref": "update/t3code", "sha": head}}
-        calls = []
-        def get(url):
-            calls.append(url)
-            if "/pulls?" in url:
-                return [pull]
-            return encoded(installed)
-        with mock.patch.dict(os.environ, {
-            "FORGEJO_URL": "https://forge.example", "FORGEJO_OWNER": "owner",
-            "FORGEJO_REPO": "repo",
-        }):
-            found = probe.open_update_pr(get)
-            pending = probe.pending_pin(found, get)
-        self.assertEqual(pending, installed)
-        self.assertTrue(calls[-1].endswith("?ref=" + head))
-        self.assertFalse(source.decide(installed, candidate, pending))
+    def test_committed_pin_is_valid(self):
+        updater.validate_pin(json.loads((Path(__file__).parents[2] / updater.PIN_PATH).read_text()))
 
 
-class UpdaterTests(unittest.TestCase):
-    def run_updater(self, *, failure=None, current=False):
-        repo = Path(__file__).parents[2]
+class RunTests(unittest.TestCase):
+    def run_updater(self, releases, browser=BROWSER):
+        """Run the command on a pin at OLD; return the pin, its output and the requests."""
+        requests = []
+
+        def github(path, accept=None):
+            requests.append(path)
+            if path.startswith("releases?"):
+                return json.dumps(releases).encode()
+            if path.startswith("contents/"):
+                return browser.encode()
+            raise AssertionError(path)
+
+        environment = {key: value for key, value in os.environ.items()
+                       if key not in ("T3CODE_VERSION", "FORCE_UPDATE")}
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for folder in ("scripts/update-packages", "scripts/ci", "pkgs/t3code", "bin"):
-                (root / folder).mkdir(parents=True, exist_ok=True)
-            for path in (
-                "scripts/update-packages/update-t3code.sh",
-                "scripts/update-packages/fod-hash.sh",
-                "scripts/ci/t3code-nix-home.sh",
-                "scripts/ci/ephemeral-nix-home.sh",
-            ):
-                shutil.copyfile(repo / path, root / path)
-            real_helper = root / "scripts/update-packages/real-helper.py"
-            shutil.copyfile(repo / "scripts/update-packages/t3code-source.py", real_helper)
-            helper = root / "scripts/update-packages/t3code-source.py"
-            helper.write_text('''#!/usr/bin/env python3
-import os, sys
-if sys.argv[1] == "target":
-    if os.environ.get("FAILURE") == "discovery":
-        print("discovery unavailable", file=sys.stderr)
-        sys.exit(1)
-    print(open("target.json").read())
-else:
-    os.execv(sys.executable, [sys.executable, "scripts/update-packages/real-helper.py", *sys.argv[1:]])
-''')
-            original_pin = pin()
-            candidate = target(original_pin) if current else newer_target()
-            (root / "target.json").write_text(json.dumps(candidate))
-            pin_path = root / "pkgs/t3code/source.json"
-            source.write_pin(pin_path, original_pin)
-            initial = pin_path.read_bytes()
-            nix = root / "bin/nix"
-            nix.write_text('''#!/usr/bin/env python3
-import json, os, pathlib, sys
-args = sys.argv[1:]
-with pathlib.Path("nix-calls").open("a") as calls:
-    calls.write(" ".join(args) + "\\n")
-if args[:2] == ["store", "prefetch-file"]:
-    print(json.dumps({"hash": "''' + GOT_HASH + '''"}))
-elif args[:2] == ["build", "--dry-run"]:
-    # Mirror the real structure: cargoDeps is an ordinary derivation that
-    # links its fixed-output vendorStaging dependency.
-    target = next(arg for arg in args if arg.startswith(".#"))
-    if target.endswith(".cargoDeps"):
-        drvs = ["mock-vendor-staging.drv", "mock-vendor.drv"]
-    elif target.endswith(".vendorStaging"):
-        drvs = ["mock-vendor-staging.drv"]
-    else:
-        drvs = ["mock-deps.drv"]
-    if os.environ.get("FAILURE") == "compile":
-        drvs.append("mock-compiled.drv")
-    print("these %d derivations will be built:" % len(drvs), file=sys.stderr)
-    for drv in drvs:
-        print("  /nix/store/" + drv, file=sys.stderr)
-elif args[:2] == ["derivation", "show"]:
-    fixed = {"hash": "sha256-mock", "method": "nar"}
-    derivations = {}
-    for path in args[2:]:
-        name = path.rsplit("/", 1)[-1]
-        compiled = name in ("mock-vendor.drv", "mock-compiled.drv")
-        derivations[name] = {"outputs": {"out": {"path": "mock"} if compiled else fixed}}
-    print(json.dumps({"derivations": derivations, "version": 4}))
-else:
-    if os.environ.get("FAILURE") == "hash" and "resourceMonitor" in " ".join(args):
-        print("hash unavailable", file=sys.stderr)
-        sys.exit(1)
-    print("error: hash mismatch\\n  got: ''' + GOT_HASH + '''", file=sys.stderr)
-    sys.exit(1)
-''')
-            nix.chmod(0o755)
-            verify = root / "scripts/ci/check-t3code-provider-versions.sh"
-            verify.write_text('''#!/usr/bin/env bash
-touch verified
-[[ ${FAILURE:-} != verify ]]
-''')
-            verify.chmod(0o755)
-            output = root / "output"
-            result = subprocess.run(
-                ["bash", "scripts/update-packages/update-t3code.sh"], cwd=root,
-                env=os.environ | {"PATH": str(root / "bin") + ":" + os.environ["PATH"],
-                                  "GITHUB_OUTPUT": str(output),
-                                  "T3CODE_CI_CLEAN_HOME": "false", "NIX_CI_EPHEMERAL_CONTAINER": "0",
-                                  "FAILURE": failure or ""},
-                capture_output=True, text=True,
-            )
-            if current:
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("updated=false", output.read_text())
-                self.assertFalse((root / "nix-calls").exists())
-                self.assertEqual(pin_path.read_bytes(), initial)
-                return
-            if failure:
-                self.assertNotEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(pin_path.read_bytes(), initial)
-                self.assertFalse(output.exists())
-                if failure == "discovery":
-                    self.assertIn("discovery unavailable", result.stderr)
-                    self.assertFalse((root / "nix-calls").exists())
-                    return
-                calls = (root / "nix-calls").read_text()
-                if failure in ("hash", "compile"):
-                    self.assertIn(".#t3code.resourceMonitor.cargoDeps.vendorStaging", calls)
-                    self.assertNotIn("pnpmDeps", calls)
-                    self.assertFalse((root / "verified").exists())
-                if failure == "compile":
-                    self.assertIn("not fixed-output", result.stderr)
-                    self.assertNotIn("build -L", calls)
-                elif failure == "verify":
-                    self.assertTrue((root / "verified").exists())
-                return
-            self.assertEqual(result.returncode, 0, result.stderr)
-            installed = source.validate_pin(json.loads(pin_path.read_text()))
-            self.assertEqual(installed, candidate | {
-                "hash": GOT_HASH, "cargoHash": GOT_HASH, "pnpmDepsHash": GOT_HASH,
-            })
-            self.assertTrue((root / "verified").exists())
-            calls = (root / "nix-calls").read_text()
-            self.assertIn("pingdotgg/t3code/archive/" + candidate["revision"], calls)
-            self.assertNotIn("alcxyz", calls)
-            self.assertNotRegex(calls, r"(?m)^build -L --no-link \.#t3code( |$)")
-            self.assertLess(calls.index(".#t3code.resourceMonitor"), calls.index(".#t3code.pnpmDeps"))
-            self.assertEqual(output.read_text().splitlines(),
-                             ["updated=true", "version=" + candidate["version"]])
+            path, output = Path(directory) / "source.json", Path(directory) / "output"
+            updater.write_pin(path, pin())
+            with mock.patch.object(updater, "PIN_PATH", str(path)), \
+                    mock.patch.object(updater.discover, "__defaults__", (github,)), \
+                    mock.patch.object(updater.build_pin, "__defaults__", (github,)), \
+                    mock.patch.object(sys, "argv", ["update-t3code.py"]), \
+                    mock.patch.dict(os.environ, environment | {"GITHUB_OUTPUT": str(output)}, clear=True), \
+                    mock.patch("sys.stdout"):
+                try:
+                    updater.main()
+                    error = None
+                except ValueError as caught:
+                    error = caught
+            lines = output.read_text().splitlines() if output.exists() else None
+            return json.loads(path.read_text()), lines, requests, error
 
-    def test_success_pins_published_upstream_nightly(self):
-        self.run_updater()
+    def test_update_writes_the_new_pin(self):
+        found, lines, requests, error = self.run_updater([release(NEW)])
+        self.assertIsNone(error)
+        self.assertEqual(found, pin(NEW))
+        self.assertEqual(lines, ["updated=true", "version=" + NEW])
+        # GitHub refuses pages past the first 1000 releases.
+        self.assertEqual(requests, ["releases?per_page=100",
+                                    f"contents/{updater.PREVIEW_SOURCE}?ref=v{NEW}"])
 
-    def test_unchanged_candidate_skips_nix(self):
-        self.run_updater(current=True)
+    def test_current_version_changes_nothing(self):
+        found, lines, requests, error = self.run_updater([release(OLD)])
+        self.assertIsNone(error)
+        self.assertEqual((found, lines), (pin(), ["updated=false"]))
+        self.assertEqual(len(requests), 1)
 
-    def test_missing_dependency_hash_restores_previous_pin(self):
-        self.run_updater(failure="hash")
-
-    def test_compiling_dependency_is_refused(self):
-        self.run_updater(failure="compile")
-
-    def test_provider_evaluation_failure_restores_previous_pin(self):
-        self.run_updater(failure="verify")
-
-    def test_discovery_failure_leaves_pin_untouched(self):
-        self.run_updater(failure="discovery")
+    def test_failures_keep_the_pin(self):
+        for releases, browser in (([], BROWSER), ([release(NEW)], "")):
+            with self.subTest(releases=len(releases)):
+                found, lines, _, error = self.run_updater(releases, browser)
+                self.assertIsInstance(error, ValueError)
+                self.assertEqual((found, lines), (pin(), None))
 
 
 if __name__ == "__main__":
