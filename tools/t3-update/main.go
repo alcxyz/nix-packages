@@ -47,14 +47,18 @@ func run(ctx context.Context, h *host, args []string) error {
 	return errUsage
 }
 
-// idle checks all running servers or the one named.
+// idle looks once at all running servers or the one named, for callers that
+// cannot wait for the settle time, such as a reboot guard.
 func (h *host) idle(ctx context.Context, names []string) error {
+	if bypassed() {
+		return nil
+	}
 	running, err := h.running(ctx)
 	if err != nil {
 		return busyError{err.Error()}
 	}
 	if len(names) == 0 {
-		return h.checkIdle(ctx, running)
+		return h.look(ctx, running)
 	}
 	known := false
 	for _, instance := range h.config.Instances {
@@ -65,7 +69,7 @@ func (h *host) idle(ctx context.Context, names []string) error {
 	}
 	for _, instance := range running {
 		if instance.Unit == names[0] {
-			return h.checkIdle(ctx, []Instance{instance})
+			return h.look(ctx, []Instance{instance})
 		}
 	}
 	return nil

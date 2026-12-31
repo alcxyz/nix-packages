@@ -32,7 +32,11 @@ missing profile is simply created.
 Servers that are off stay off. Going back to an older version needs
 `T3CODE_ALLOW_DOWNGRADE=1`, and `T3CODE_ALLOW_ACTIVE_RESTART=1` skips the check
 for live work. `switch PATH` does the same with a bundle that is already built,
-and `idle [UNIT]` only checks for live work, for example before a reboot.
+and `idle [UNIT]` only looks for live work once, for example before a reboot.
+
+A changed unit takes effect at the next update, or when it is restarted by hand.
+With another port, restart it by hand: until then the updater asks for the version
+at the new one, gets no answer and fails without touching anything.
 
 ## After a failed update
 

@@ -68,11 +68,18 @@ type busyError struct{ reason string }
 
 func (e busyError) Error() string { return e.reason }
 
+func bypassed() bool {
+	if os.Getenv("T3CODE_ALLOW_ACTIVE_RESTART") != "1" {
+		return false
+	}
+	fmt.Println("The check for live work is bypassed.")
+	return true
+}
+
 // checkIdle returns a busyError unless the running servers among instances
 // stay without live work for the settle time. Unreadable state counts as busy.
 func (h *host) checkIdle(ctx context.Context, instances []Instance) error {
-	if os.Getenv("T3CODE_ALLOW_ACTIVE_RESTART") == "1" {
-		fmt.Println("The check for live work is bypassed.")
+	if bypassed() {
 		return nil
 	}
 	for round := range 2 {
@@ -83,14 +90,22 @@ func (h *host) checkIdle(ctx context.Context, instances []Instance) error {
 			case <-time.After(h.settle):
 			}
 		}
-		for _, instance := range instances {
-			count, err := h.countWork(ctx, instance)
-			if err != nil {
-				return busyError{fmt.Sprintf("cannot read the state of %s: %v", instance.Unit, err)}
-			}
-			if count > 0 {
-				return busyError{fmt.Sprintf("%s has %d live turns or background tasks", instance.Unit, count)}
-			}
+		if err := h.look(ctx, instances); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// look returns a busyError if one of the running servers has live work now.
+func (h *host) look(ctx context.Context, instances []Instance) error {
+	for _, instance := range instances {
+		count, err := h.countWork(ctx, instance)
+		if err != nil {
+			return busyError{fmt.Sprintf("cannot read the state of %s: %v", instance.Unit, err)}
+		}
+		if count > 0 {
+			return busyError{fmt.Sprintf("%s has %d live turns or background tasks", instance.Unit, count)}
 		}
 	}
 	return nil

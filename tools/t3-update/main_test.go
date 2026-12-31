@@ -623,6 +623,9 @@ func TestBypassedIdleCheck(t *testing.T) {
 	f := newFixture(t)
 	f.sql(t, f.database(), `INSERT INTO orchestration_v2_projection_runs VALUES ('running', '{}')`)
 	t.Setenv("T3CODE_ALLOW_ACTIVE_RESTART", "1")
+	if err := f.idle(context.Background(), nil); err != nil {
+		t.Errorf("idle: %v", err)
+	}
 	if err := f.switchTo(context.Background(), f.path("new"), true); err != nil {
 		t.Fatal(err)
 	}
@@ -651,6 +654,13 @@ func TestIdleUsesTheRunningBaseDirectory(t *testing.T) {
 	}
 	if err := f.idle(context.Background(), []string{"other.service"}); !errors.As(err, &busy) {
 		t.Errorf("unknown server: %v", err)
+	}
+	// It does not wait for the settle time.
+	f.settle = time.Hour
+	f.config.Instances[0].BaseDir = f.path("base")
+	f.sql(t, f.database(), `DELETE FROM orchestration_v2_projection_runs WHERE status = 'running'`)
+	if err := f.idle(context.Background(), []string{unitName}); err != nil {
+		t.Errorf("idle server: %v", err)
 	}
 	write(t, f.path("pid"), "43\n", 0o644)
 	if err := f.idle(context.Background(), []string{unitName}); !errors.As(err, &busy) {
