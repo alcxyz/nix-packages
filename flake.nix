@@ -115,6 +115,7 @@
           ledger-live = pkgs.callPackage ./pkgs/ledger-live { };
           zen-browser = pkgs.callPackage ./pkgs/zen-browser { };
           wcap = pkgs.callPackage ./tools/wcap { };
+          t3-update = pkgs.callPackage ./tools/t3-update { };
         }
         // lib.optionalAttrs isLinux {
           openzfs_7_3 = pkgs.callPackage ./pkgs/openzfs-7_3 {

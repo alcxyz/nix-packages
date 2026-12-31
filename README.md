@@ -45,6 +45,7 @@ Internal tools built from source, tracked in this repo.
 | gh-app-gh | A `gh` that runs through gh-app, and is plain gh until the App is configured; used by t3code | all |
 | nix-gc-maintenance | Guarded Nix profile retention and garbage collection | all |
 | revkit | Agent reviews of whole repositories with sandboxed reviewers of both AI clients | all |
+| [t3-update](tools/t3-update/README.md) | Keeps a host's T3 Code servers on the current package: waits for a quiet moment, backs up, switches, and checks that they answer | `x86_64-linux` |
 | zfs-auto-unlock | Automatic ZFS dataset unlocking | all |
 
 ## Automated updates
