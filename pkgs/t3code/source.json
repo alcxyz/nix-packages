@@ -1,7 +1,7 @@
 {
-  "version": "0.1.19-nightly.20261231.7071",
-  "serverHash": "sha256-2Tdozb2a3WkizakVy2wQRoQ6fVpMWMU2Hg/ZnVZvgNQ=",
-  "desktopHash": "sha256-+o4YlOx/4LNiIZg07NOJT40sd61OXyX4uT3eAAYfUCw=",
+  "version": "0.1.19-nightly.20261231.7085",
+  "serverHash": "sha256-rZGzH9+oVDh2gZ4ob13+mgDMnL6LzzWnq/jvnfSf9vA=",
+  "desktopHash": "sha256-/rMJCJaOmLhsslMYjG8h7RKZLAdavtWrHVjH3YWWjWg=",
   "previewBrowser": {
     "version": "159.0.8154.112",
     "hash": "sha256-aY4YLU4RREdqduFFMFenzYtKVTInD/iBOULfYgsCqAI="
