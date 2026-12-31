@@ -62,17 +62,21 @@ func (h *host) switchTo(ctx context.Context, bundle string, retry bool) error {
 	var found []string
 	var down, known []Instance
 	for index, instance := range running {
-		switch ran[index] {
-		case "":
+		if ran[index] == "" {
 			down = append(down, instance)
+			ran[index] = "an unknown version"
 			continue
-		case previousVersion:
-			directory, err := h.runningBaseDir(ctx, instance)
-			if err == nil && directory == instance.BaseDir {
-				known = append(known, instance)
-			}
 		}
 		found = append(found, ran[index])
+		directory, err := h.runningBaseDir(ctx, instance)
+		switch {
+		case err != nil:
+			ran[index] += " in an unknown directory"
+		case directory != instance.BaseDir:
+			ran[index] += " in " + directory
+		case ran[index] == previousVersion:
+			known = append(known, instance)
+		}
 	}
 	current := previous == bundle && !slices.ContainsFunc(found, func(other string) bool { return other != version })
 	failedBefore := h.failedBefore(bundle)
@@ -202,11 +206,7 @@ func checkOrder(version, profile string, running []string) error {
 func describe(change, previous, bundle, saved string, instances []Instance, ran []string) string {
 	lines := []string{change, "old bundle: " + previous, "new bundle: " + bundle, "backup: " + saved}
 	for index, instance := range instances {
-		version := ran[index]
-		if version == "" {
-			version = "an unknown version"
-		}
-		lines = append(lines, "server: "+instance.Unit+" in "+instance.userdata()+" ran "+version)
+		lines = append(lines, "server: "+instance.Unit+" in "+instance.userdata()+" ran "+ran[index])
 	}
 	return strings.Join(lines, "\n")
 }

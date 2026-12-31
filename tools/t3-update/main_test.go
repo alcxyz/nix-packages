@@ -835,6 +835,19 @@ case "`+step+` $0 $*" in "cp "*/bin/cp*|"stop "*" stop "*|"nix-env "*/bin/nix-en
 					t.Error("the rejected version is no longer rejected")
 				}
 				f.command(t, "did not finish", "switch", f.path("next"))
+				note, err := f.readUnfinished()
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := map[string]string{
+					"other version":     " ran " + oldVersion,
+					"down":              " ran an unknown version",
+					"other directory":   " ran " + newVersion + " in " + f.path("before"),
+					"unknown directory": " ran " + newVersion + " in an unknown directory",
+				}[name]
+				if !strings.HasSuffix(note, want) {
+					t.Errorf("note: %s", note)
+				}
 			})
 		}
 	}
