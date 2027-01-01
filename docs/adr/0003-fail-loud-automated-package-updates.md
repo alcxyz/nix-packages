@@ -1,7 +1,7 @@
 # ADR-0003: Fail-Loud Automated Package Updates
 
 **Status:** Accepted
-**Date:** 2026-05-05, updated 2026-11-04 (`credential-approval` exported on all four systems, per ADR-0018); updated 2026-11-06 (`hyprscratch` exported on both Linux systems, per [nix-config #1004](https://git.alc.xyz/alcxyz/nix-config/issues/1004)); updated 2026-12-21 (`hyprscratch` export removed: nix-config builds hyprscratch from its upstream flake since nix-config 067a883c); updated 2026-12-28 (`k8s-node-reboot` and its contract removed with the Kubernetes cluster); updated 2026-12-31 (one nixpkgs that follows the hosts', and no Intel Mac exports)
+**Date:** 2026-05-05, updated 2026-11-04 (`credential-approval` exported on all four systems, per ADR-0018); updated 2026-11-06 (`hyprscratch` exported on both Linux systems, per [nix-config #1004](https://git.alc.xyz/alcxyz/nix-config/issues/1004)); updated 2026-12-21 (`hyprscratch` export removed: nix-config builds hyprscratch from its upstream flake since nix-config 067a883c); updated 2026-12-28 (`k8s-node-reboot` and its contract removed with the Kubernetes cluster); updated 2026-12-31 (one nixpkgs that follows the hosts', and no Intel Mac exports); updated 2027-01-01 (`agent-screen` exported on x86_64-linux, per [ADR-0021](0021-private-screens-for-agents.md))
 **Amended:** 2026-09-30; 2026-10-28 (the September 2026 follow-through folded into the decision; the platform table updated to the flake's current exports); 2026-11-03 (CI runs cheap checks only; native builds and provider verification run locally); 2026-11-10 (the fetch rule names what it covers, the fetch-only helper disables import from derivation, the provider contract states its limit)
 **History:** [replaced text](archive/0003-fail-loud-automated-package-updates-history.md)
 **Applies to:** `.forgejo/workflows/`, `scripts/update-packages/`, `scripts/forgejo/`, `scripts/ci/`
@@ -180,7 +180,7 @@ Intel Macs.
 | `t3code`, `ai-stack-upstream` | `x86_64-linux` |
 | `ghostty`, `omniwm` | `aarch64-darwin` |
 | `workspace-sync` | `x86_64-linux`, `aarch64-darwin` |
-| `ledger-live`, `t3-update`, `wcap`, `zen-browser` | `x86_64-linux` |
+| `agent-screen`, `ledger-live`, `t3-update`, `wcap`, `zen-browser` | `x86_64-linux` |
 
 The flake has one nixpkgs, locked at the revision nix-config's hosts run.
 `update-nixpkgs.sh` follows it in the daily scan, so a package is validated here

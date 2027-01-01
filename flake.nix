@@ -103,6 +103,7 @@
           zen-browser = pkgs.callPackage ./pkgs/zen-browser { };
           wcap = pkgs.callPackage ./tools/wcap { };
           t3-update = pkgs.callPackage ./tools/t3-update { };
+          agent-screen = pkgs.callPackage ./tools/agent-screen { };
         }
         // lib.optionalAttrs isLinux {
           openzfs_7_3 = pkgs.callPackage ./pkgs/openzfs-7_3 {
@@ -148,6 +149,8 @@
         checks.credential-approval = allPackages.credential-approval;
         # The package build runs deck's Go tests, with fake adapter commands.
         checks.deck = allPackages.deck;
+        # The package build runs a real private screen.
+        checks.${if allPackages ? agent-screen then "agent-screen" else null} = allPackages.agent-screen;
         # The package build runs desk's Go tests, with a fake ssh and viewer.
         checks.desk = allPackages.desk;
         # The package build runs forgejo-deploy-key's Go tests, with fake ssh and sops.

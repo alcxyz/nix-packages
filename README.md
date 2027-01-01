@@ -37,6 +37,7 @@ Internal tools built from source, tracked in this repo.
 
 | Tool | Description | Platforms |
 |------|-------------|-----------|
+| [agent-screen](tools/agent-screen/README.md) | Gives a coding agent a private screen with a browser, mouse, keyboard, pictures and recordings, apart from the desktop | `x86_64-linux` |
 | [deck](tools/deck/README.md) | Reports T3 threads to the service that shows them, and relays credential approvals to a passkey | all |
 | [desk](tools/desk/README.md) | Starts and ends a remote-desk session on a host in one step: SSH tunnel (LAN name first), `remote-desk on`, VNC viewer, `remote-desk off` | all |
 | [credential-approval](tools/credential-approval/README.md) | Waits for a pinned passkey to approve one credential request, relayed through a page such as deck | all |
