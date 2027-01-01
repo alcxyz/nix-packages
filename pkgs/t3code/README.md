@@ -23,6 +23,11 @@ browser pin in T3's source. The second command builds the package, runs
 and Codex CLI. It does not start a server. The local package promoter does the
 same for unattended updates. CI only evaluates (ADR-0003).
 
+Building the desktop app also runs `safe-storage-check/` in its Electron, with a
+throwaway keyring. The build fails if the app could not encrypt and decrypt with
+a key from the desktop keyring, since it would then show none of its saved
+server connections.
+
 ## Preview browser
 
 T3 renders previews with a Chrome for Testing headless shell pinned in

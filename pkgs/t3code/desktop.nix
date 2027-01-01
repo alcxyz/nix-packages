@@ -11,6 +11,7 @@
   expat,
   gdk-pixbuf,
   glib,
+  gnome-keyring,
   gtk3,
   lib,
   libdrm,
@@ -42,6 +43,7 @@
   vulkan-loader,
   wayland,
   wrapGAppsHook3,
+  xvfb-run,
 }:
 
 stdenv.mkDerivation {
@@ -122,6 +124,27 @@ stdenv.mkDerivation {
     makeWrapper "$out/libexec/t3code/desktop/t3code" "$out/bin/t3code-desktop" \
       "''${gappsWrapperArgs[@]}" \
       --add-flags --ozone-platform=x11
+  '';
+
+  # The app keeps its server connections encrypted with a key from the desktop
+  # keyring, and silently shows none of them when it cannot reach that key.
+  # Run a small program in the same Electron, with a throwaway keyring, so an
+  # update that breaks this fails to build.
+  doInstallCheck = true;
+  installCheckPhase = ''
+    runHook preInstallCheck
+    # Not as check inputs: the wrapper would then refer to the keyring.
+    PATH="${
+      lib.makeBinPath [
+        dbus
+        glib
+        gnome-keyring
+        xvfb-run
+      ]
+    }:$PATH" \
+      DBUS_CONFIG=${dbus}/share/dbus-1/session.conf \
+      bash ${./safe-storage-check}/run.sh "$out/libexec/t3code/desktop"
+    runHook postInstallCheck
   '';
 
   meta = meta // {

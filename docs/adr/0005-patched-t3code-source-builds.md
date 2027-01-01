@@ -12,6 +12,7 @@
 **Amended:** 2026-10-08
 **Amended:** 2026-11-03 (the updater evaluates instead of building, per ADR-0003)
 **Amended:** 2026-12-31 (upstream's own Linux builds replace the source build)
+**Amended:** 2027-01-01 (the build checks the desktop app's keyring access, per #951)
 **History:** [replaced text](archive/0005-patched-t3code-source-builds-history.md)
 **Applies to:** `pkgs/t3code/`, `pkgs/codex-cli/`, package update automation
 
@@ -41,9 +42,11 @@ Package upstream's own Linux release files. `pkgs/t3code/` exposes `t3code` on
   of each release file, and T3's source for the browser. The updater needs no
   Nix and computes no dependency hashes;
 - the package only links the files to libraries from the store, checks that
-  the server starts and reports the pinned version, and adds the wrapper
-  below. It applies no patches. A change upstream does not offer belongs
-  upstream or in host configuration, not in this recipe;
+  the server starts and reports the pinned version, checks that the desktop
+  app's Electron can encrypt and decrypt with a key from the desktop keyring,
+  and adds the wrapper below. The build fails when a check does. It applies no
+  patches. A change upstream does not offer belongs upstream or in host
+  configuration, not in this recipe;
 - the wrapper puts the packaged Claude Code, Codex CLI, `gh` and `git` first on
   `PATH`, names the packaged `cloudflared`, and turns off telemetry and the
   app's own updater, which official builds otherwise use.
