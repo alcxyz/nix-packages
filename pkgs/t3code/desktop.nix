@@ -83,11 +83,13 @@ stdenv.mkDerivation {
     systemd
     wayland
   ];
-  # Loaded by name while running, so no binary lists them.
+  # Loaded by name while running, so the app's binary does not list them.
+  # Without libsecret it cannot decrypt the connections it saved.
   runtimeDependencies = map lib.getLib [
     libGL
     libnotify
     libpulseaudio
+    libsecret
     pciutils
     pipewire
     systemd
