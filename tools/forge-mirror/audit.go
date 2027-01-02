@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strings"
@@ -272,7 +273,7 @@ func auditDeclaredRepo(base, token, ghToken string, repo forgejoRepo, rule audit
 		}
 		mirrors = append(mirrors, batch...)
 	}
-	targetPresent := false
+	targetPresent, targetHealthy := false, false
 	for _, mirror := range mirrors {
 		gh := isGitHubRemote(mirror.RemoteAddress)
 		switch {
@@ -298,6 +299,7 @@ func auditDeclaredRepo(base, token, ghToken string, repo forgejoRepo, rule audit
 			if mirror.LastError != "" {
 				findings = append(findings, "GitHub push mirror reports a synchronization error (details withheld)")
 			}
+			targetHealthy = mirror.LastError == "" && strings.TrimSpace(mirror.LastUpdate) != ""
 		}
 	}
 	if rule.Mirror == "required" && mirrorOK && !targetPresent {
@@ -401,6 +403,17 @@ func auditDeclaredRepo(base, token, ghToken string, repo forgejoRepo, rule audit
 			gh, ghOK := ghHeads[branch]
 			switch {
 			case !fgOK:
+				// A push syncs the mirror, but deleting a branch does not, so a
+				// merged branch stays on GitHub until the next scheduled sync.
+				if targetHealthy {
+					known, err := forgejoHasCommit(root, token, gh)
+					if err != nil {
+						execution = append(execution, fmt.Sprintf("looking up the head of GitHub branch %q: %s", branch, err))
+					}
+					if known {
+						continue
+					}
+				}
 				findings = append(findings, fmt.Sprintf("branch %q exists only on GitHub", branch))
 			case !ghOK:
 				findings = append(findings, fmt.Sprintf("branch %q exists only on Forgejo", branch))
@@ -411,6 +424,23 @@ func auditDeclaredRepo(base, token, ghToken string, repo forgejoRepo, rule audit
 	}
 	return findings, execution
 }
+
+// forgejoHasCommit reports whether the Forgejo repository holds a commit, also
+// when no branch contains it any more.
+func forgejoHasCommit(root, token, sha string) (bool, error) {
+	var commit struct {
+		SHA string `json:"sha"`
+	}
+	err := auditGet(root+"/git/commits/"+url.PathEscape(sha)+"?stat=false&files=false&verification=false", token, false, &commit)
+	if errors.Is(err, auditHTTPError(404)) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return sha != "" && strings.EqualFold(commit.SHA, sha), nil
+}
+
 func fetchAuditHeads(address, token string, github bool) (map[string]string, map[string]bool, error) {
 	protected := map[string]bool{}
 	heads := map[string]string{}

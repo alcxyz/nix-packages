@@ -69,6 +69,10 @@ func TestDeclaredAudit(t *testing.T) {
 		{name: "extra automation actor rejected", canonical: "forgejo", mirror: "optional", branch: "main", ghStatus: 404, protect: map[string]interface{}{"push_whitelist_usernames": []string{"image-bot"}}, actual: map[string]interface{}{"push_whitelist_usernames": []string{"image-bot", "human"}}, want: "push_whitelist_usernames", code: 1},
 		{name: "unrestricted push rejected", canonical: "forgejo", mirror: "optional", branch: "main", ghStatus: 404, protect: map[string]interface{}{"enable_push": false}, actual: map[string]interface{}{"enable_push": true}, want: "enable_push", code: 1},
 		{name: "real refs", canonical: "forgejo", mirror: "optional", branch: "main", fg: map[string]string{"main": "abc", "local": "abc"}, gh: map[string]string{"main": "xyz", "remote": "xyz"}, want: "differs", code: 1},
+		{name: "deleted branch awaits the next sync", canonical: "forgejo", mirror: "optional", branch: "main", mirrors: []pushMirror{{RemoteAddress: "https://github.com/distribution/renamed.git", SyncOnCommit: true, LastUpdate: "2026-01-01T00:00:00Z"}}, fg: map[string]string{"main": "abc"}, gh: map[string]string{"main": "abc", "gone": "known"}},
+		{name: "GitHub branch with a commit Forgejo lacks", canonical: "forgejo", mirror: "optional", branch: "main", mirrors: []pushMirror{{RemoteAddress: "https://github.com/distribution/renamed.git", SyncOnCommit: true, LastUpdate: "2026-01-01T00:00:00Z"}}, fg: map[string]string{"main": "abc"}, gh: map[string]string{"main": "abc", "gone": "foreign"}, want: "branch \"gone\" exists only on GitHub", code: 1},
+		{name: "deleted branch behind a failing mirror", canonical: "forgejo", mirror: "optional", branch: "main", mirrors: []pushMirror{{RemoteAddress: "https://github.com/distribution/renamed.git", SyncOnCommit: true, LastUpdate: "2026-01-01T00:00:00Z", LastError: "failed"}}, fg: map[string]string{"main": "abc"}, gh: map[string]string{"main": "abc", "gone": "known"}, want: "branch \"gone\" exists only on GitHub", code: 1},
+		{name: "commit lookup fails", canonical: "forgejo", mirror: "optional", branch: "main", mirrors: []pushMirror{{RemoteAddress: "https://github.com/distribution/renamed.git", SyncOnCommit: true, LastUpdate: "2026-01-01T00:00:00Z"}}, fg: map[string]string{"main": "abc"}, gh: map[string]string{"main": "abc", "gone": "broken"}, want: "looking up the head of GitHub branch", code: 2},
 		{name: "manual review unresolved", canonical: "review", mirror: "review", branch: "main", ghStatus: 404, want: "owner review", code: 1},
 		{name: "execution and findings", canonical: "review", mirror: "review", branch: "main", ghStatus: 404, fg: map[string]string{"main": "abc"}, protectionStatus: 403, want: "owner review", code: 2},
 		{name: "undeclared optional destination", canonical: "forgejo", mirror: "optional", branch: "main", ghStatus: 404, mirrors: []pushMirror{{RemoteAddress: "https://github.com/unexpected/example.git"}}, want: "undeclared destination", code: 1},
@@ -140,6 +144,12 @@ func TestDeclaredAudit(t *testing.T) {
 						}
 					}
 					json.NewEncoder(w).Encode(batch)
+				case "/api/v1/repos/other-owner/example/git/commits/known":
+					json.NewEncoder(w).Encode(map[string]string{"sha": "known"})
+				case "/api/v1/repos/other-owner/example/git/commits/foreign":
+					http.Error(w, "private response", 404)
+				case "/api/v1/repos/other-owner/example/git/commits/broken":
+					http.Error(w, "private response", 500)
 				case "/repos/distribution/renamed":
 					if tt.ghStatus != 0 {
 						http.Error(w, "private response", tt.ghStatus)

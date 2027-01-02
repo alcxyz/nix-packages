@@ -50,6 +50,11 @@ GitHub metadata dependency. Other API failures are execution errors. Server
 error bodies and mirror error details are withheld because they can contain
 credentials.
 
+Forgejo syncs a push mirror on every push, but not when a branch is deleted. A
+branch that only GitHub still has is therefore no finding while the mirror is
+healthy and Forgejo holds the branch's commit: the next scheduled sync removes
+it. With a failing mirror, or a commit Forgejo lacks, it is a finding.
+
 Exit codes: `0` means no findings or execution errors, `1` means policy findings,
 `2` means execution or configuration errors (possibly alongside findings).
 Separate output lines and totals distinguish those outcomes. An audit using an
